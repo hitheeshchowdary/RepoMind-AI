@@ -1,3 +1,4 @@
+
 import time
 
 import chromadb
@@ -8,11 +9,19 @@ from app.models.chunk import Chunk
 
 class ChromaService:
     """
-    Service responsible for storing and retrieving repository chunks
-    using ChromaDB.
+    Stores and retrieves repository chunks using ChromaDB.
+
+    Supports:
+    - Dense semantic retrieval
+    - Repository-specific filtering
+    - File-specific filtering
+    - Repository-relative paths
+    - Source line citation metadata
+    - Backward compatibility with legacy chunks
     """
 
     def __init__(self):
+
         self.client = chromadb.PersistentClient(
             path="./chroma_db"
         )
@@ -22,6 +31,10 @@ class ChromaService:
         )
 
         self.embedding_service = EmbeddingService()
+
+    # =====================================================
+    # STORE REPOSITORY CHUNKS
+    # =====================================================
 
     def add_chunks(self, chunks: list[Chunk]):
         """
@@ -37,8 +50,11 @@ class ChromaService:
         metadatas = []
 
         for chunk in chunks:
+
             ids.append(chunk.chunk_id)
+
             documents.append(chunk.content)
+
             embeddings.append(chunk.embedding)
 
             metadatas.append(
@@ -48,6 +64,20 @@ class ChromaService:
                     "file_path": chunk.file_path,
                     "language": chunk.language,
                     "chunk_index": chunk.chunk_index,
+
+                    # Citation metadata
+
+                    "relative_path": (
+                        chunk.relative_path or ""
+                    ),
+
+                    "start_line": (
+                        chunk.start_line or 0
+                    ),
+
+                    "end_line": (
+                        chunk.end_line or 0
+                    ),
                 }
             )
 
@@ -58,6 +88,10 @@ class ChromaService:
             metadatas=metadatas,
         )
 
+    # =====================================================
+    # SEARCH REPOSITORY CHUNKS
+    # =====================================================
+
     def search_chunks(
         self,
         repository_name: str,
@@ -66,20 +100,17 @@ class ChromaService:
         file_name: str | None = None,
     ):
         """
-        Search for the most relevant chunks in a repository.
+        Search for relevant repository chunks.
 
-        If file_name is provided, retrieval is restricted
+        If a filename is provided, retrieval is restricted
         to that specific file.
-
-        Otherwise, semantic retrieval is performed across
-        the repository.
         """
 
         total_start = time.perf_counter()
 
-        # ----------------------------------------
+        # -------------------------------------------------
         # Step 1: Generate query embedding
-        # ----------------------------------------
+        # -------------------------------------------------
 
         embedding_start = time.perf_counter()
 
@@ -99,9 +130,9 @@ class ChromaService:
             f"{embedding_time:.2f} seconds"
         )
 
-        # ----------------------------------------
+        # -------------------------------------------------
         # Step 2: Build ChromaDB filter
-        # ----------------------------------------
+        # -------------------------------------------------
 
         if file_name:
 
@@ -127,9 +158,9 @@ class ChromaService:
                 "repository_name": repository_name
             }
 
-        # ----------------------------------------
+        # -------------------------------------------------
         # Step 3: Search ChromaDB
-        # ----------------------------------------
+        # -------------------------------------------------
 
         chroma_start = time.perf_counter()
 
@@ -149,12 +180,17 @@ class ChromaService:
             f"{chroma_time:.2f} seconds"
         )
 
-        # ----------------------------------------
-        # Step 4: Format results
-        # ----------------------------------------
+        # -------------------------------------------------
+        # Step 4: Extract query results
+        # -------------------------------------------------
 
         documents = results.get(
             "documents",
+            [[]],
+        )[0]
+
+        chunk_ids = results.get(
+            "ids",
             [[]],
         )[0]
 
@@ -170,33 +206,75 @@ class ChromaService:
 
         retrieved_chunks = []
 
-        for document, metadata, distance in zip(
+        # -------------------------------------------------
+        # Step 5: Format retrieved chunks
+        # -------------------------------------------------
+
+        for chunk_id, document, metadata, distance in zip(
+            chunk_ids,
             documents,
             metadatas,
             distances,
+            strict=True,
         ):
+
             retrieved_chunks.append(
                 {
+                    "chunk_id": chunk_id,
+
+                    "repository_name": (
+                        metadata["repository_name"]
+                    ),
+
+                    "retrieval_method": "dense",
+
                     "content": document,
+
                     "file_name": metadata.get(
                         "file_name",
                         "Unknown",
                     ),
+
                     "file_path": metadata.get(
                         "file_path",
                         "",
                     ),
+
                     "language": metadata.get(
                         "language",
                         "",
                     ),
+
                     "chunk_index": metadata.get(
                         "chunk_index",
                         0,
                     ),
+
+                    # Citation metadata
+                    # Legacy values become None.
+
+                    "relative_path": (
+                        metadata.get("relative_path")
+                        or None
+                    ),
+
+                    "start_line": (
+                        metadata.get("start_line")
+                        or None
+                    ),
+
+                    "end_line": (
+                        metadata.get("end_line")
+                        or None
+                    ),
+
                     "distance": distance,
                 }
             )
+
+        # -------------------------------------------------
+        # Step 6: Log retrieval time
+        # -------------------------------------------------
 
         total_time = (
             time.perf_counter()
@@ -210,12 +288,16 @@ class ChromaService:
 
         return retrieved_chunks
 
+    # =====================================================
+    # DELETE ONE REPOSITORY'S CHUNKS
+    # =====================================================
+
     def delete_repository_chunks(
         self,
         repository_name: str,
     ):
         """
-        Delete all chunks belonging to a specific repository.
+        Delete chunks belonging to one repository.
         """
 
         self.collection.delete(
@@ -223,6 +305,10 @@ class ChromaService:
                 "repository_name": repository_name
             }
         )
+
+    # =====================================================
+    # DELETE COLLECTION
+    # =====================================================
 
     def delete_collection(self):
         """
@@ -233,15 +319,21 @@ class ChromaService:
             "repository_chunks"
         )
 
+    # =====================================================
+    # RESET COLLECTION
+    # =====================================================
+
     def reset_collection(self):
         """
-        Delete and recreate the entire collection.
+        Delete and recreate the ChromaDB collection.
         """
 
         try:
+
             self.client.delete_collection(
                 "repository_chunks"
             )
+
         except Exception:
             pass
 

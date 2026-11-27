@@ -46,3 +46,14 @@ Thumbs.db
 
 # Local GitHub modernization tooling
 .github/modernize/
+
+# =========================
+# Local Development Artifacts
+# =========================
+/bye
+/ingestion_audit.txt
+/requirements.txt
+/backend/requirements-baseline-windows.txt
+
+# Environment template exception
+!.env.example

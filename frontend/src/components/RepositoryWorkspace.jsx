@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 
 import { askRepositoryQuestion } from '../services/chatService'
+import MarkdownAnswer from './MarkdownAnswer'
 
 const CHAT_STORAGE_KEY = 'RepoMind_repository_chat_histories_v2'
 
@@ -507,7 +508,13 @@ function getSourcePath(source) {
   if (typeof source === 'string') return source
   if (!source || typeof source !== 'object') return ''
 
-  return source.path || source.file_path || source.file || ''
+  return (
+    source.relative_path ||
+    source.path ||
+    source.file_path ||
+    source.file ||
+    ''
+  )
 }
 
 function getSourceRelevance(source) {
@@ -1004,12 +1011,12 @@ function RepositoryWorkspace({
                           message.isError ? 'assistant-error-answer' : ''
                         }`}
                       >
-                        {message.content}
+                        <MarkdownAnswer content={message.content} />
                       </div>
 
                       {message.sources?.length > 0 && (
                         <div className="message-sources">
-                          <h4>Relevant Sources</h4>
+                          <h4>Supporting Sources</h4>
 
                           {message.sources.map((source, index) => {
                             const sourcePath = getSourcePath(source)
@@ -1020,13 +1027,34 @@ function RepositoryWorkspace({
                                 className="source-card"
                                 key={`${getSourceName(source)}-${index}`}
                               >
-                                <strong>{getSourceName(source)}</strong>
+                                <strong>
+                                  {source?.evidence_id
+                                    ? `[${source.evidence_id}] `
+                                    : ''}
+                                  {getSourceName(source)}
+                                </strong>
 
                                 {sourcePath && (
                                   <span className="source-path">
                                     {sourcePath}
                                   </span>
                                 )}
+
+                                {Number.isInteger(source?.start_line) &&
+                                  Number.isInteger(source?.end_line) &&
+                                  source.start_line > 0 &&
+                                  source.end_line >= source.start_line && (
+                                    <span className="source-relevance">
+                                      Lines {source.start_line}–{source.end_line}
+                                    </span>
+                                  )}
+
+                                {source?.evidence_id &&
+                                  !source?.start_line && (
+                                    <span className="source-relevance">
+                                      Line numbers unavailable
+                                    </span>
+                                  )}
 
                                 {relevance !== null && (
                                   <span className="source-relevance">

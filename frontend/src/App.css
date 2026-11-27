@@ -4369,3 +4369,128 @@ input {
 .repository-tree::-webkit-scrollbar-thumb:hover {
   background: rgba(180, 150, 255, 0.7);
 }
+
+/* =========================================
+   REPOMIND AI — MARKDOWN ANSWER RENDERING
+   ========================================= */
+
+.markdown-answer {
+  font-size: 14px;
+  line-height: 1.8;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+
+.markdown-answer p {
+  margin: 0 0 12px;
+}
+
+.markdown-answer h1,
+.markdown-answer h2,
+.markdown-answer h3,
+.markdown-answer h4 {
+  color: inherit;
+  font-weight: 650;
+  line-height: 1.45;
+  margin: 20px 0 10px;
+}
+
+.markdown-answer h1 {
+  font-size: 22px;
+}
+
+.markdown-answer h2 {
+  font-size: 19px;
+}
+
+.markdown-answer h3 {
+  font-size: 16px;
+}
+
+.markdown-answer h4 {
+  font-size: 14px;
+}
+
+.markdown-answer ul,
+.markdown-answer ol {
+  padding-left: 24px;
+  margin: 10px 0 16px;
+}
+
+.markdown-answer li {
+  margin-bottom: 6px;
+}
+
+.markdown-answer ul {
+  list-style-type: disc;
+}
+
+.markdown-answer ol {
+  list-style-type: decimal;
+}
+
+.markdown-answer strong {
+  font-weight: 650;
+}
+
+.markdown-answer code {
+  font-family: Consolas, Monaco, monospace;
+  font-size: 0.88em;
+  background: rgba(128, 128, 128, 0.12);
+  border-radius: 4px;
+  padding: 2px 5px;
+}
+
+.markdown-answer pre {
+  background: rgba(128, 128, 128, 0.08);
+  border: 1px solid rgba(128, 128, 128, 0.2);
+  border-radius: 10px;
+  padding: 16px;
+  margin: 14px 0;
+  overflow-x: auto;
+  white-space: pre;
+}
+
+.markdown-answer pre code {
+  background: transparent;
+  padding: 0;
+  white-space: pre;
+}
+
+.markdown-answer blockquote {
+  border-left: 3px solid #64748b;
+  margin: 12px 0;
+  padding: 4px 14px;
+}
+
+.markdown-table-wrapper {
+  overflow-x: auto;
+  margin: 16px 0;
+}
+
+.markdown-answer table {
+  border-collapse: collapse;
+  width: 100%;
+  font-size: 13px;
+}
+
+.markdown-answer th,
+.markdown-answer td {
+  border: 1px solid rgba(128, 128, 128, 0.25);
+  padding: 10px 12px;
+  text-align: left;
+}
+
+.markdown-answer th {
+  background: rgba(128, 128, 128, 0.1);
+  font-weight: 650;
+}
+
+.markdown-answer > :first-child {
+  margin-top: 0;
+}
+
+.markdown-answer > :last-child {
+  margin-bottom: 0;
+}

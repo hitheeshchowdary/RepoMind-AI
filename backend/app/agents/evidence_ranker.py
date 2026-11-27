@@ -45,6 +45,34 @@ class EvidenceRanker:
         if not retrieved_chunks:
             return state
 
+        # Hybrid evidence is already ranked and diversified.
+        # Preserve its order rather than applying dense ranking.
+
+        if all(
+            "selection_rank" in chunk
+            for chunk in retrieved_chunks
+        ):
+
+            ranked_chunks = sorted(
+                retrieved_chunks,
+                key=lambda chunk: chunk["selection_rank"]
+            )[:(
+                16 if question_type in {
+                    "architecture",
+                    "repository_overview"
+                } else 10
+            )]
+
+            print(
+                "[EvidenceRanker] Preserved hybrid ranking: "
+                f"{len(ranked_chunks)} chunks"
+            )
+
+            return {
+                **state,
+                "retrieved_chunks": ranked_chunks
+            }
+
         priorities = self.PRIORITY_FILES.get(
             question_type,
             {},
@@ -69,7 +97,12 @@ class EvidenceRanker:
             )
 
             # Semantic relevance score.
-            semantic_score = 1 / (1 + distance)
+            semantic_score = (
+                1 / (1 + distance)
+                if isinstance(distance, (int, float))
+                and distance >= 0
+                else 0.0
+            )
 
             # File importance score.
             file_priority = priorities.get(

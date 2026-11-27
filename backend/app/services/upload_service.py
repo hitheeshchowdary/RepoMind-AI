@@ -1,3 +1,6 @@
+import tempfile
+import uuid
+from pathlib import PurePosixPath
 from pathlib import Path
 import os
 import shutil
@@ -5,10 +8,7 @@ import zipfile
 import subprocess
 import re
 import stat
-
 from fastapi import UploadFile
-
-
 class UploadService:
     """
     Handles repository source operations:
@@ -27,45 +27,214 @@ class UploadService:
             parents=True,
             exist_ok=True,
         )
-
-    def save_and_extract(
-        self,
-        file: UploadFile,
-    ):
+    def save_and_extract(self, file: UploadFile):
         """
-        Saves and extracts an uploaded ZIP file.
-
-        Returns:
-            tuple:
-                destination (Path): Saved ZIP path
-                extract_folder (Path): Extracted repository path
+        Extract a ZIP into a fresh staging directory,
+        validate its contents, and replace the previous
+        extracted repository only after successful extraction.
         """
 
-        destination = self.upload_dir / file.filename
+        MAX_ZIP_SIZE = 50 * 1024 * 1024
+        MAX_EXTRACTED_SIZE = 250 * 1024 * 1024
+        MAX_FILES = 10000
 
-        with destination.open("wb") as buffer:
-            shutil.copyfileobj(
-                file.file,
-                buffer,
+        filename = file.filename or ""
+
+        # Validate uploaded filename
+        if not re.fullmatch(
+            r"[A-Za-z0-9][A-Za-z0-9._ -]*\.zip",
+            filename,
+            re.IGNORECASE,
+        ):
+            raise ValueError("Invalid ZIP filename.")
+        repository_name = Path(filename).stem
+        destination = self.upload_dir / filename
+        extract_folder = self.extracted_dir / repository_name
+        # Unique temporary workspace
+        staging_dir = Path(
+            tempfile.mkdtemp(
+                prefix=".staging-",
+                dir=self.extracted_dir,
+            )
+        )
+
+        temporary_zip = staging_dir / "upload.zip"
+        staging_repo = staging_dir / "repository"
+        staging_repo.mkdir()
+
+        backup_folder = (
+            self.extracted_dir
+            / f".backup-{uuid.uuid4().hex}"
+        )
+        try:
+            # Save upload with a size limit
+            uploaded_size = 0
+            with temporary_zip.open("wb") as buffer:
+                while True:
+                    chunk = file.file.read(1024 * 1024)
+
+                    if not chunk:
+                        break
+                    uploaded_size += len(chunk)
+                    if uploaded_size > MAX_ZIP_SIZE:
+                        raise ValueError(
+                            "ZIP exceeds the 50 MB upload limit."
+                        )
+                    buffer.write(chunk)
+            # Validate archive before extraction
+            with zipfile.ZipFile(temporary_zip, "r") as zip_ref:
+                members = zip_ref.infolist()
+                if not members:
+                    raise ValueError("ZIP archive is empty.")
+
+                if len(members) > MAX_FILES:
+                    raise ValueError(
+                        "ZIP contains too many entries."
+                    )
+                total_size = sum(
+                    member.file_size for member in members
+                )
+
+                if total_size > MAX_EXTRACTED_SIZE:
+                    raise ValueError(
+                        "Extracted repository exceeds 250 MB."
+                    )
+
+                seen_paths = set()
+
+                for member in members:
+
+                    name = member.filename.replace("\\", "/")
+                    member_path = PurePosixPath(name)
+
+                    if (
+                        member_path.is_absolute()
+                        or ".." in member_path.parts
+                        or not member_path.parts
+                        or any(
+                            ":" in part
+                            or part.endswith((" ", "."))
+                            or any(c in part for c in '<>"|?*')
+                            for part in member_path.parts
+                        )
+                    ):
+                        raise ValueError(
+                            "Unsafe path detected in ZIP."
+                        )
+
+                    if any(
+                        Path(part).is_reserved()
+                        for part in member_path.parts
+                    ):
+                        raise ValueError(
+                            "Reserved filename detected in ZIP."
+                        )
+
+                    normalized = member_path.as_posix().casefold()
+
+                    if normalized in seen_paths:
+                        raise ValueError(
+                            "Duplicate archive path detected."
+                        )
+
+                    seen_paths.add(normalized)
+
+                    mode = member.external_attr >> 16
+
+                    if stat.S_ISLNK(mode):
+                        raise ValueError(
+                            "Symbolic links are not allowed."
+                        )
+
+                    target = staging_repo.joinpath(
+                        *member_path.parts
+                    ).resolve()
+
+                    if not target.is_relative_to(
+                        staging_repo.resolve()
+                    ):
+                        raise ValueError(
+                            "Unsafe extraction destination."
+                        )
+
+                # Extract validated entries
+                for member in members:
+
+                    member_path = PurePosixPath(
+                        member.filename.replace("\\", "/")
+                    )
+
+                    target = staging_repo.joinpath(
+                        *member_path.parts
+                    )
+
+                    if member.is_dir():
+                        target.mkdir(
+                            parents=True,
+                            exist_ok=True,
+                        )
+                    else:
+                        target.parent.mkdir(
+                            parents=True,
+                            exist_ok=True,
+                        )
+
+                        with zip_ref.open(member) as source:
+                            with target.open("xb") as output:
+                                shutil.copyfileobj(source, output)
+
+            # Normalize ZIP archives containing a single
+            # top-level repository directory.
+            entries = list(staging_repo.iterdir())
+
+            if len(entries) == 1 and entries[0].is_dir():
+                repository_root = entries[0]
+            else:
+                repository_root = staging_repo
+
+            if not any(repository_root.rglob("*")):
+                raise ValueError(
+                    "Repository contains no extractable content."
+                )
+
+            # Preserve previous repository until the
+            # new archive has been extracted successfully.
+            if extract_folder.exists():
+                extract_folder.rename(backup_folder)
+
+            try:
+                repository_root.rename(extract_folder)
+            except Exception:
+                if backup_folder.exists():
+                    backup_folder.rename(extract_folder)
+                raise
+
+            # Store the uploaded archive
+            os.replace(temporary_zip, destination)
+
+            # Remove previous extracted copy
+            if backup_folder.exists():
+                shutil.rmtree(
+                    backup_folder,
+                    ignore_errors=True,
+                )
+
+            print(
+                f"[UploadService] Clean extraction completed: "
+                f"{repository_name}"
             )
 
-        extract_folder = self.extracted_dir / destination.stem
+            return destination, extract_folder
 
-        extract_folder.mkdir(
-            parents=True,
-            exist_ok=True,
-        )
+        except zipfile.BadZipFile as error:
+            raise ValueError("Invalid ZIP archive.") from error
 
-        with zipfile.ZipFile(
-            destination,
-            "r",
-        ) as zip_ref:
-            zip_ref.extractall(extract_folder)
+        finally:
+            shutil.rmtree(
+                staging_dir,
+                ignore_errors=True,
+            )
 
-        return (
-            destination,
-            extract_folder,
-        )
 
     def clone_github_repository(
         self,

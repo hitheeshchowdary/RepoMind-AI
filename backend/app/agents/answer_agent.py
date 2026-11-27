@@ -1,6 +1,7 @@
 from app.agents.state import AgentState
 from app.llm.prompt_builder import PromptBuilder
 from app.llm.llm_service import LLMService
+from app.services.citation_service import CitationService
 
 
 class AnswerGeneratorAgent:
@@ -12,6 +13,7 @@ class AnswerGeneratorAgent:
     def __init__(self):
         self.prompt_builder = PromptBuilder()
         self.llm_service = LLMService()
+        self.citation_service = CitationService()
 
     def generate(self, state: AgentState) -> AgentState:
         question = state["question"]
@@ -28,9 +30,9 @@ class AnswerGeneratorAgent:
         # Keep the verifier's full evidence, but send only the
         # strongest evidence to the final LLM.
         if question_type in {"architecture", "repository_overview"}:
-            llm_chunks = retrieved_chunks[:5]
+            llm_chunks = retrieved_chunks[:16]
         else:
-            llm_chunks = retrieved_chunks[:4]
+            llm_chunks = retrieved_chunks[:8]
 
         repository_summary = state.get(
             "repository_summary",
@@ -80,6 +82,12 @@ class AnswerGeneratorAgent:
         # -----------------------------------------
         # Build repository prompt
         # -----------------------------------------
+
+        llm_chunks = (
+            self.citation_service.prepare_evidence(
+                llm_chunks
+            )
+        )
 
         prompt = self.prompt_builder.build_prompt(
             question=question,
@@ -151,54 +159,17 @@ STRICT EVIDENCE RULES FOR THIS ANSWER:
         # Build unique sources
         # -----------------------------------------
 
-        sources = []
-        seen_files = set()
+        validated = self.citation_service.validate_answer(
+            answer,
+            llm_chunks
+        )
 
-        for chunk in retrieved_chunks:
-
-            file_path = chunk.get(
-                "file_path",
-                "",
-            )
-
-            if not file_path:
-                continue
-
-            if file_path in seen_files:
-                continue
-
-            seen_files.add(file_path)
-
-            distance = chunk.get(
-                "distance",
-                0,
-            )
-
-            if isinstance(
-                distance,
-                (int, float),
-            ):
-                relevance = 1 / (
-                    1 + distance
-                )
-            else:
-                relevance = None
-
-            sources.append(
-                {
-                    "file": chunk.get(
-                        "file_name",
-                        "Unknown",
-                    ),
-                    "path": file_path,
-                    "relevance": relevance,
-                }
-            )
+        answer = validated["answer"]
+        sources = validated["sources"]
 
         print(
-            "[AnswerGeneratorAgent] "
-            f"Generated grounded answer using "
-            f"{len(sources)} source files"
+            "[CitationValidation]",
+            validated["citation_status"]
         )
 
         return {

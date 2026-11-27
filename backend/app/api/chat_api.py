@@ -42,6 +42,11 @@ class Source(BaseModel):
     file: str
     path: str
     relevance: float | None = None
+    evidence_id: str | None = None
+    chunk_id: str | None = None
+    relative_path: str | None = None
+    start_line: int | None = Field(default=None, ge=1)
+    end_line: int | None = Field(default=None, ge=1)
 
 
 class ChatResponse(BaseModel):

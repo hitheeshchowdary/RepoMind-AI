@@ -1,3 +1,4 @@
+
 from pathlib import Path
 import os
 
@@ -40,18 +41,6 @@ SUPPORTED_EXTENSIONS = {
 
 # =========================================================
 # DIRECTORIES TO IGNORE
-# =========================================================
-# These directories often contain dependencies, generated
-# files, caches, virtual environments, or version control
-# data. They should not be analyzed or stored in ChromaDB.
-#
-# This works for nested folders as well.
-# Example:
-#
-# frontend/node_modules
-# backend/node_modules
-# backend/venv
-#
 # =========================================================
 
 IGNORED_DIRECTORIES = {
@@ -116,9 +105,6 @@ IGNORED_FILES = {
 # =========================================================
 # FILE SIZE LIMIT
 # =========================================================
-# Avoid reading extremely large source or generated files.
-# 2 MB is generally more than enough for individual code
-# files in a repository analysis system.
 
 MAX_FILE_SIZE_BYTES = 2 * 1024 * 1024
 
@@ -129,29 +115,31 @@ MAX_FILE_SIZE_BYTES = 2 * 1024 * 1024
 
 def parse_repository(repository_path: str):
     """
-    Parse a repository and extract useful supported files.
+    Parse a repository and extract supported source files.
 
-    Unnecessary directories such as node_modules, virtual
-    environments, build folders, and caches are skipped
-    before their contents are scanned.
-
-    This improves:
-    - Repository processing speed
-    - Memory usage
-    - ChromaDB storage
-    - AI retrieval quality
+    Responsibilities:
+    - Skip unnecessary directories and files.
+    - Validate supported file extensions.
+    - Enforce individual file size limits.
+    - Read source code.
+    - Generate overlapping source chunks.
+    - Preserve repository-relative file paths.
+    - Preserve source line metadata through ChunkService.
+    - Perform Python-specific AST parsing.
     """
 
     repository_root = Path(repository_path)
 
     if not repository_root.exists():
         raise ValueError(
-            f"Repository path does not exist: {repository_path}"
+            f"Repository path does not exist: "
+            f"{repository_path}"
         )
 
     if not repository_root.is_dir():
         raise ValueError(
-            f"Repository path is not a directory: {repository_path}"
+            f"Repository path is not a directory: "
+            f"{repository_path}"
         )
 
     files = []
@@ -163,35 +151,45 @@ def parse_repository(repository_path: str):
     skipped_files = []
     skipped_large_files = []
 
+    ignored_directory_names = {
+        directory.lower()
+        for directory in IGNORED_DIRECTORIES
+    }
+
+    ignored_file_names = {
+        filename.lower()
+        for filename in IGNORED_FILES
+    }
+
     print("\n" + "=" * 60)
-    print(f"SCANNING REPOSITORY: {repository_root.name}")
+    print(
+        f"SCANNING REPOSITORY: "
+        f"{repository_root.name}"
+    )
     print("=" * 60 + "\n")
 
     for root, dirs, filenames in os.walk(
         repository_root,
         topdown=True,
     ):
+
         current_path = Path(root)
 
         # -------------------------------------------------
-        # Remove ignored directories BEFORE os.walk enters
-        # them.
-        #
-        # This is the important part that prevents scanning
-        # node_modules and other unnecessary directories.
+        # Remove ignored directories before traversal
         # -------------------------------------------------
 
         ignored_dirs_in_current_folder = [
             directory
             for directory in dirs
-            if directory.lower() in {
-                ignored_directory.lower()
-                for ignored_directory in IGNORED_DIRECTORIES
-            }
+            if directory.lower()
+            in ignored_directory_names
         ]
 
         if ignored_dirs_in_current_folder:
+
             for directory in ignored_dirs_in_current_folder:
+
                 directory_path = (
                     current_path / directory
                 )
@@ -208,14 +206,12 @@ def parse_repository(repository_path: str):
         dirs[:] = [
             directory
             for directory in dirs
-            if directory.lower() not in {
-                ignored_directory.lower()
-                for ignored_directory in IGNORED_DIRECTORIES
-            }
+            if directory.lower()
+            not in ignored_directory_names
         ]
 
         # -------------------------------------------------
-        # Process files
+        # Process repository files
         # -------------------------------------------------
 
         for filename in filenames:
@@ -223,10 +219,9 @@ def parse_repository(repository_path: str):
             file_path = current_path / filename
 
             # Ignore specifically listed files
-            if filename.lower() in {
-                ignored_file.lower()
-                for ignored_file in IGNORED_FILES
-            }:
+
+            if filename.lower() in ignored_file_names:
+
                 skipped_files.append(
                     file_path.as_posix()
                 )
@@ -238,19 +233,22 @@ def parse_repository(repository_path: str):
                 continue
 
             # Skip unsupported extensions
+
             extension = file_path.suffix.lower()
 
             if extension not in SUPPORTED_EXTENSIONS:
                 continue
 
             # -------------------------------------------------
-            # Skip very large files
+            # Validate file size
             # -------------------------------------------------
 
             try:
+
                 file_size = file_path.stat().st_size
 
             except OSError as error:
+
                 print(
                     f"Unable to access {file_path}: "
                     f"{error}"
@@ -259,6 +257,7 @@ def parse_repository(repository_path: str):
                 continue
 
             if file_size > MAX_FILE_SIZE_BYTES:
+
                 skipped_large_files.append(
                     file_path.as_posix()
                 )
@@ -283,9 +282,14 @@ def parse_repository(repository_path: str):
                 extension
             ]
 
+            relative_path = file_path.relative_to(
+                repository_root
+            ).as_posix()
+
             file_info = {
                 "name": file_path.name,
                 "path": file_path.as_posix(),
+                "relative_path": relative_path,
                 "extension": extension,
                 "language": language,
                 "size_kb": round(
@@ -295,7 +299,7 @@ def parse_repository(repository_path: str):
             }
 
             # -------------------------------------------------
-            # Read file
+            # Read source file
             # -------------------------------------------------
 
             success, content = (
@@ -306,7 +310,8 @@ def parse_repository(repository_path: str):
 
                 file_info["content"] = content
 
-                # Generate chunks
+                # Generate chunks with citation metadata
+
                 file_info["chunks"] = (
                     chunk_service.chunk_text(
                         repository_name=repository_root.name,
@@ -314,6 +319,7 @@ def parse_repository(repository_path: str):
                         file_path=file_path.as_posix(),
                         language=language,
                         text=content,
+                        relative_path=relative_path,
                     )
                 )
 
@@ -329,6 +335,7 @@ def parse_repository(repository_path: str):
             if extension == ".py":
 
                 try:
+
                     file_info.update(
                         parse_python_file(
                             file_path
@@ -336,13 +343,14 @@ def parse_repository(repository_path: str):
                     )
 
                 except Exception as error:
+
                     print(
                         f"Python parsing failed for "
                         f"{file_path}: {error}"
                     )
 
             # -------------------------------------------------
-            # Add valid file
+            # Add analyzed file
             # -------------------------------------------------
 
             files.append(file_info)

@@ -1,9 +1,13 @@
 import re
 import time
 
+from app.services.citation_service import CitationService
 
-from app.vectorstore.chroma_service import (
-    ChromaService,
+from app.agents.verifier_agent import EvidenceVerifier
+
+
+from app.services.retrieval_pipeline import (
+    RetrievalPipeline,
 )
 
 
@@ -49,9 +53,12 @@ class ChatService:
 
     def __init__(self):
 
-        self.chroma_service = (
-            ChromaService()
+        self.retrieval_pipeline = (
+            RetrievalPipeline()
         )
+
+        self.evidence_verifier = EvidenceVerifier()
+        self.citation_service = CitationService()
 
         self.prompt_builder = (
             PromptBuilder()
@@ -172,12 +179,7 @@ class ChatService:
 
         search_start = time.perf_counter()
 
-        search_query = (
-            self._build_search_query(
-                question=question,
-                question_type=question_type,
-            )
-        )
+        search_query = question.strip()
 
         print(
             f"Search query: {search_query}"
@@ -209,9 +211,10 @@ class ChatService:
         # -----------------------------------------
 
         retrieved_chunks = (
-            self.chroma_service.search_chunks(
+            self.retrieval_pipeline.search(
                 repository_name=repository_name,
-                query=search_query,
+                question=search_query,
+                question_type=question_type,
                 top_k=self._get_top_k(
                     question_type,
                     top_k,
@@ -226,7 +229,7 @@ class ChatService:
         )
 
         print(
-            f"ChromaDB search: "
+            f"Hybrid retrieval: "
             f"{search_time:.2f} seconds"
         )
 
@@ -247,6 +250,31 @@ class ChatService:
         # -----------------------------------------
         # 7. Build prompt
         # -----------------------------------------
+
+        verified = self.evidence_verifier.verify({
+            "repository_name": repository_name,
+            "question": question,
+            "question_type": question_type,
+            "retrieved_chunks": retrieved_chunks
+        })
+
+        if verified["verification_status"] == "insufficient":
+
+            return {
+                "answer": (
+                    "I couldn't find enough reliable "
+                    "evidence in the repository to "
+                    "answer this question confidently."
+                ),
+                "sources": [],
+                "question_type": question_type
+            }
+
+        retrieved_chunks = (
+            self.citation_service.prepare_evidence(
+                verified["retrieved_chunks"]
+            )
+        )
 
         prompt_start = time.perf_counter()
 
@@ -295,10 +323,17 @@ class ChatService:
         # 9. Build sources
         # -----------------------------------------
 
-        sources = (
-            self._build_sources(
-                retrieved_chunks
-            )
+        validated = self.citation_service.validate_answer(
+            answer,
+            retrieved_chunks
+        )
+
+        answer = validated["answer"]
+        sources = validated["sources"]
+
+        print(
+            "[CitationValidation]",
+            validated["citation_status"]
         )
 
         # -----------------------------------------
@@ -520,63 +555,7 @@ class ChatService:
         if question_type == "technology":
             return 8
 
+        if question_type == "code_question":
+            return max(default_top_k, 8)
+
         return default_top_k
-
-    def _build_sources(
-        self,
-        retrieved_chunks: list,
-    ) -> list:
-        """
-        Build unique source information from
-        retrieved ChromaDB chunks.
-        """
-
-        sources = []
-
-        for chunk in retrieved_chunks:
-
-            file_path = chunk.get(
-                "file_path"
-            )
-
-            file_name = chunk.get(
-                "file_name"
-            )
-
-            distance = chunk.get(
-                "distance"
-            )
-
-            if not file_path:
-                continue
-
-            relevance = (
-                round(
-                    1 / (
-                        1 + distance
-                    ),
-                    3,
-                )
-                if distance is not None
-                else None
-            )
-
-            source = {
-                "file": file_name,
-                "path": file_path,
-                "relevance": relevance,
-            }
-
-            already_exists = any(
-                existing["path"]
-                == file_path
-                for existing in sources
-            )
-
-            if not already_exists:
-
-                sources.append(
-                    source
-                )
-
-        return sources

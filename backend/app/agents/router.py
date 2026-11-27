@@ -1,50 +1,42 @@
-from app.services.question_service import QuestionService
 
+from app.services.question_service import QuestionService
 from app.agents.state import AgentState
 
 
 class AgentRouter:
     """
-    Routes repository questions between the existing
-    fast RAG pipeline and the future agentic workflow.
+    Routes repository questions between deterministic,
+    fast RAG, and agentic retrieval workflows.
     """
 
     def __init__(self):
         self.question_service = QuestionService()
 
     def route(self, state: AgentState) -> AgentState:
-        """
-        Classify the question and determine the execution route.
-        """
 
         question = state["question"]
 
         question_type = (
-            self.question_service.classify_question(
-                question
-            )
+            self.question_service.classify_question(question)
         )
-
-        # -----------------------------------------
-        # Simple questions → existing RAG
-        # -----------------------------------------
 
         simple_types = {
             "file_question",
             "code_question",
             "technology",
             "general",
+            "project_structure",
         }
 
         if question_type in simple_types:
             route = "fast_rag"
-
-        # -----------------------------------------
-        # Complex repository questions → agentic
-        # -----------------------------------------
-
         else:
             route = "agentic"
+
+        print(
+            f"[AgentRouter] Question type: {question_type} "
+            f"| Route: {route}"
+        )
 
         return {
             **state,

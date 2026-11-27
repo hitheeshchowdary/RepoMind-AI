@@ -1,3 +1,4 @@
+import os
 from fastapi import FastAPI
 from fastapi.middleware.cors import (
     CORSMiddleware,
@@ -5,6 +6,8 @@ from fastapi.middleware.cors import (
 
 import chromadb
 from ollama import Client
+from fastapi.responses import JSONResponse
+from app.llm.llm_service import LLMService
 
 
 from app.api.parser_api import (
@@ -30,7 +33,7 @@ app = FastAPI(
         "AI-powered repository analysis "
         "and code assistant."
     ),
-    version="1.0.0",
+    version="2.0.0-dev",
 )
 
 
@@ -38,14 +41,26 @@ app = FastAPI(
 # CORS
 # =========================================
 
+
+# =========================================
+# CORS
+# =========================================
+
+frontend_origin = os.getenv("FRONTEND_ORIGIN", "").strip()
+
+allowed_origins = [
+    "http://localhost:3000",
+    "http://127.0.0.1:3000",
+    "http://localhost:5173",
+    "http://127.0.0.1:5173",
+]
+
+if frontend_origin:
+    allowed_origins.append(frontend_origin)
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=[
-        "http://localhost:3000",
-        "http://127.0.0.1:3000",
-        "http://localhost:5173",
-        "http://127.0.0.1:5173",
-    ],
+    allow_origins=allowed_origins,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -93,51 +108,165 @@ def home():
 @app.get("/health")
 def health_check():
     """
-    Check the health of RepoMind AI services.
+    Check repository storage and LLM provider readiness.
 
-    Checks:
-    - ChromaDB
-    - Ollama
+    Gemini readiness is configuration-based.
+    No cloud generation requests are made.
     """
 
     health = {
         "status": "healthy",
+        "version": app.version,
         "chromadb": "disconnected",
-        "ollama": "disconnected",
+        "ollama": "not_required",
+        "llm": {
+            "configured_provider": None,
+            "effective_provider": None,
+            "cloud_allowed": False,
+            "local_fallback_enabled": False,
+            "gemini": {
+                "status": "not_required",
+                "model": None
+            },
+            "ollama": {
+                "status": "not_required",
+                "model": None
+            }
+        }
     }
 
-    # -------------------------------------
-    # ChromaDB
-    # -------------------------------------
-
+    # Check ChromaDB without creating a collection.
     try:
         client = chromadb.PersistentClient(
             path="./chroma_db"
         )
 
-        client.get_or_create_collection(
-            name="repository_chunks"
-        )
+        client.heartbeat()
 
         health["chromadb"] = "connected"
 
     except Exception:
         health["status"] = "unhealthy"
 
-    # -------------------------------------
-    # Ollama
-    # -------------------------------------
-
+    # Read LLM configuration.
     try:
-        ollama_client = Client(
-            host="http://localhost:11434"
+        service = LLMService()
+
+    except (ValueError, TypeError):
+        health["status"] = "unhealthy"
+        health["llm"]["error"] = (
+            "Invalid LLM configuration."
         )
 
-        ollama_client.list()
+        return JSONResponse(
+            status_code=503,
+            content=health
+        )
 
-        health["ollama"] = "connected"
+    llm = health["llm"]
 
-    except Exception:
-        health["status"] = "unhealthy"
+    llm["configured_provider"] = service.provider
+    llm["cloud_allowed"] = service.allow_cloud
 
-    return health
+    llm["local_fallback_enabled"] = (
+        service.provider == "auto"
+        and service.allow_cloud
+        and service.allow_local_fallback
+    )
+
+    llm["gemini"]["model"] = service.gemini_model
+    llm["ollama"]["model"] = service.ollama_model
+
+    # Determine the effective primary provider.
+    if service.provider == "auto":
+        effective_provider = (
+            "gemini"
+            if service.allow_cloud
+            else "ollama"
+        )
+    else:
+        effective_provider = service.provider
+
+    llm["effective_provider"] = effective_provider
+
+    # Check Gemini configuration.
+    if effective_provider == "gemini":
+
+        if not service.allow_cloud:
+            llm["gemini"]["status"] = (
+                "authorization_disabled"
+            )
+            health["status"] = "unhealthy"
+
+        elif not service.gemini_api_key:
+            llm["gemini"]["status"] = (
+                "missing_api_key"
+            )
+            health["status"] = "unhealthy"
+
+        elif not service.gemini_model:
+            llm["gemini"]["status"] = (
+                "missing_model"
+            )
+            health["status"] = "unhealthy"
+
+        else:
+            llm["gemini"]["status"] = (
+                "configured_not_live_verified"
+            )
+
+    # Check Ollama only when required or enabled
+    # as an automatic fallback.
+    check_ollama = (
+        effective_provider == "ollama"
+        or llm["local_fallback_enabled"]
+    )
+
+    if check_ollama:
+
+        try:
+            ollama_client = Client(
+                host=service.ollama_host,
+                timeout=3.0
+            )
+
+            response = ollama_client.list()
+
+            available_models = {
+                model.model
+                for model in response.models
+                if model.model
+            }
+
+            health["ollama"] = "connected"
+
+            if service.ollama_model in available_models:
+                llm["ollama"]["status"] = "ready"
+
+            else:
+                llm["ollama"]["status"] = (
+                    "model_not_installed"
+                )
+
+        except Exception:
+            health["ollama"] = "disconnected"
+            llm["ollama"]["status"] = "unavailable"
+
+        if llm["ollama"]["status"] != "ready":
+
+            if effective_provider == "ollama":
+                health["status"] = "unhealthy"
+
+            elif health["status"] == "healthy":
+                health["status"] = "degraded"
+
+    status_code = (
+        503
+        if health["status"] == "unhealthy"
+        else 200
+    )
+
+    return JSONResponse(
+        status_code=status_code,
+        content=health
+    )

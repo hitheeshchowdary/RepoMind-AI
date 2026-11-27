@@ -7,6 +7,7 @@ class QuestionService:
     select the appropriate retrieval and answer strategy.
     """
 
+
     REPOSITORY_OVERVIEW_KEYWORDS = [
         "what is this project",
         "what does this project do",
@@ -18,7 +19,24 @@ class QuestionService:
         "tell me about this project",
         "project purpose",
         "purpose of this project",
+        "what is this repository",
+        "what does this repository do",
+        "what does the repository do",
+        "purpose of this repository",
+        "purpose of the repository",
+        "repository purpose",
+        "repository overview",
+        "describe this repository",
+        "explain this repository",
+        "about this repository",
+        "tell me about this repository",
+        "what is this repo",
+        "what does this repo do",
+        "purpose of this repo",
+        "what is this project about",
+        "what is this repository about",
     ]
+
 
     PROJECT_STRUCTURE_KEYWORDS = [
         "project structure",
