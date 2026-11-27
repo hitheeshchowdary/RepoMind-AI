@@ -46,6 +46,20 @@ class RepositoryMetadataService:
 
         self._save_data(data)
 
+    def get_all_repositories(self) -> list[dict]:
+        """
+        Return metadata for all indexed repositories.
+        """
+
+        data = self._load_data()
+
+        return [
+            repository
+            for repository in data.values()
+            if isinstance(repository, dict)
+        ]
+
+
     def get_repository(
         self,
         repository_name: str,

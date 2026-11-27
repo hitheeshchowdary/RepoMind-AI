@@ -22,9 +22,15 @@ from app.api.chat_api import (
     router as chat_router,
 )
 
+from app.api.issues_api import (
+    router as issues_router,
+)
+
+
 from app.api.project_api import (
     router as project_router,
 )
+
 
 
 app = FastAPI(
@@ -84,8 +90,13 @@ app.include_router(
 )
 
 app.include_router(
+    issues_router,
+)
+
+app.include_router(
     project_router,
 )
+
 
 
 # =========================================

@@ -1,6 +1,19 @@
 from collections import Counter
 from pathlib import PurePath
 
+from app.services.repository_metadata_service import (
+    RepositoryMetadataService,
+)
+
+from app.services.lexical_search_service import (
+    LexicalSearchService,
+)
+
+from app.services.issue_storage_service import (
+    IssueStorageService,
+)
+
+
 
 class ProjectService:
     """
@@ -263,3 +276,90 @@ class ProjectService:
             keyword in normalized_question
             for keyword in keywords
         )
+    def get_projects(self) -> list[dict]:
+        """
+        Return all previously indexed repositories.
+        """
+
+        metadata_service = RepositoryMetadataService()
+
+        return metadata_service.get_all_repositories()
+
+    def get_project(
+        self,
+        repository_name: str,
+    ) -> dict | None:
+        """
+        Retrieve one repository's metadata.
+        """
+
+        metadata_service = RepositoryMetadataService()
+
+        return metadata_service.get_repository(
+            repository_name
+        )
+
+    def delete_project(
+        self,
+        repository_name: str,
+    ) -> bool:
+        """
+        Remove one repository from indexed project history.
+
+        Delete only repository-specific embeddings,
+        lexical entries, code findings and metadata.
+        """
+
+        if (
+            not repository_name
+            or not repository_name.strip()
+            or len(repository_name) > 200
+            or repository_name in {".", ".."}
+            or any(
+                character in repository_name
+                for character in ("/", "\\", ":", "\x00")
+            )
+        ):
+            raise ValueError("Invalid repository name.")
+
+        metadata_service = RepositoryMetadataService()
+
+        repository = metadata_service.get_repository(
+            repository_name
+        )
+
+        if repository is None:
+            return False
+
+        # Import locally to avoid unnecessary initialization
+        # when using repository structure and summary methods.
+        from app.vectorstore.chroma_service import (
+            ChromaService,
+        )
+
+        chroma_service = ChromaService()
+        lexical_service = LexicalSearchService()
+        issue_storage = IssueStorageService()
+
+        # Remove repository-specific dense embeddings.
+        chroma_service.delete_repository_chunks(
+            repository_name
+        )
+
+        # Remove repository-specific lexical entries.
+        lexical_service.delete_repository(
+            repository_name
+        )
+
+        # Remove stored code analysis findings.
+        issue_storage.delete_scan(
+            repository_name
+        )
+
+        # Remove metadata last, allowing cleanup to be
+        # retried if an earlier storage operation fails.
+        metadata_service.delete_repository(
+            repository_name
+        )
+
+        return True

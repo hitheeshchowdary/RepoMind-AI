@@ -7,3 +7,5 @@ sentence-transformers==6.1.0
 langgraph==1.2.14
 ollama==0.6.3
 httpx==0.28.1
+ruff==0.17.6
+bandit==1.9.4

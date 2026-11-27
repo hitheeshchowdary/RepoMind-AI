@@ -1,8 +1,12 @@
+
+import logging
+
 from fastapi import APIRouter, HTTPException
 
-from app.services.project_service import (
-    ProjectService,
-)
+from app.services.project_service import ProjectService
+
+
+logger = logging.getLogger(__name__)
 
 
 router = APIRouter(
@@ -14,48 +18,41 @@ router = APIRouter(
 @router.get("")
 def get_projects():
     """
-    Return all previously uploaded projects.
+    Return all previously indexed projects.
     """
 
     try:
-        project_service = ProjectService()
-
-        projects = (
-            project_service.get_projects()
-        )
+        service = ProjectService()
 
         return {
-            "projects": projects,
+            "projects": service.get_projects(),
         }
 
-    except Exception as error:
+    except Exception:
+        logger.exception(
+            "Unable to retrieve project history."
+        )
+
         raise HTTPException(
             status_code=500,
-            detail=(
-                "Unable to retrieve project history: "
-                f"{str(error)}"
-            ),
+            detail="Unable to retrieve project history.",
         )
 
 
 @router.get("/{repository_name}")
-def get_project(
-    repository_name: str,
-):
+def get_project(repository_name: str):
     """
-    Return one specific project.
+    Return one indexed project.
     """
 
     try:
-        project_service = ProjectService()
+        service = ProjectService()
 
-        project = (
-            project_service.get_project(
-                repository_name
-            )
+        project = service.get_project(
+            repository_name
         )
 
-        if not project:
+        if project is None:
             raise HTTPException(
                 status_code=404,
                 detail="Project not found.",
@@ -66,31 +63,28 @@ def get_project(
     except HTTPException:
         raise
 
-    except Exception as error:
+    except Exception:
+        logger.exception(
+            "Unable to retrieve project."
+        )
+
         raise HTTPException(
             status_code=500,
-            detail=(
-                "Unable to retrieve project: "
-                f"{str(error)}"
-            ),
+            detail="Unable to retrieve project.",
         )
 
 
 @router.delete("/{repository_name}")
-def delete_project(
-    repository_name: str,
-):
+def delete_project(repository_name: str):
     """
-    Remove a project from project history.
+    Remove a repository from indexed project history.
     """
 
     try:
-        project_service = ProjectService()
+        service = ProjectService()
 
-        deleted = (
-            project_service.delete_project(
-                repository_name
-            )
+        deleted = service.delete_project(
+            repository_name
         )
 
         if not deleted:
@@ -100,19 +94,27 @@ def delete_project(
             )
 
         return {
-            "message": (
-                "Project deleted successfully."
-            ),
+            "message": "Project deleted successfully.",
+            "repository_name": repository_name,
         }
 
     except HTTPException:
         raise
 
-    except Exception as error:
+    except ValueError:
+        raise HTTPException(
+            status_code=400,
+            detail="Invalid repository name.",
+        )
+
+    except Exception:
+        logger.exception(
+            "Project deletion failed."
+        )
+
         raise HTTPException(
             status_code=500,
             detail=(
-                "Unable to delete project: "
-                f"{str(error)}"
+                "Project cleanup could not be completed."
             ),
         )
