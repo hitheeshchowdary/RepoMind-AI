@@ -10,10 +10,6 @@ from fastapi.responses import JSONResponse
 from app.llm.llm_service import LLMService
 
 
-from app.api.parser_api import (
-    router as parser_router,
-)
-
 from app.api.upload_api import (
     router as upload_router,
 )
@@ -31,6 +27,9 @@ from app.api.project_api import (
     router as project_router,
 )
 
+from app.api.auth_api import (
+    router as auth_router,
+)
 
 
 app = FastAPI(
@@ -41,12 +40,6 @@ app = FastAPI(
     ),
     version="2.0.0-dev",
 )
-
-
-# =========================================
-# CORS
-# =========================================
-
 
 # =========================================
 # CORS
@@ -72,14 +65,9 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-
 # =========================================
 # API ROUTERS
 # =========================================
-
-app.include_router(
-    parser_router,
-)
 
 app.include_router(
     upload_router,
@@ -97,6 +85,9 @@ app.include_router(
     project_router,
 )
 
+app.include_router(
+    auth_router,
+)
 
 
 # =========================================

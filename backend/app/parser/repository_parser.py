@@ -2,9 +2,19 @@
 from pathlib import Path
 import os
 
-from app.parser.python_parser import parse_python_file
-from app.services.file_reader_service import FileReaderService
-from app.services.chunk_service import ChunkService
+from app.parser.python_parser import parse_python_source
+
+from app.services.file_reader_service import (
+    FileReaderService,
+)
+
+from app.services.chunk_service import (
+    ChunkService,
+)
+
+from app.services.file_security_service import (
+    FileSecurityService,
+)
 
 
 # =========================================================
@@ -21,7 +31,7 @@ SUPPORTED_EXTENSIONS = {
     ".cpp": "C++",
     ".c": "C",
     ".h": "C/C++ Header",
-    ".hpp": "C++ Header",
+    ".hpp": "C/C++ Header",
     ".cs": "C#",
     ".go": "Go",
     ".rs": "Rust",
@@ -40,73 +50,12 @@ SUPPORTED_EXTENSIONS = {
 
 
 # =========================================================
-# DIRECTORIES TO IGNORE
-# =========================================================
-
-IGNORED_DIRECTORIES = {
-    # Node.js dependencies
-    "node_modules",
-
-    # Git data
-    ".git",
-
-    # Python cache / virtual environments
-    "__pycache__",
-    ".venv",
-    "venv",
-    "env",
-
-    # Build output
-    "dist",
-    "build",
-    "out",
-
-    # Framework-generated folders
-    ".next",
-    ".nuxt",
-    ".cache",
-
-    # Test coverage
-    "coverage",
-
-    # IDE files
-    ".idea",
-    ".vscode",
-
-    # Python tooling
-    ".pytest_cache",
-    ".mypy_cache",
-
-    # Package manager caches
-    ".npm",
-    ".yarn",
-
-    # Other generated folders
-    "target",
-}
-
-
-# =========================================================
-# FILES TO IGNORE
-# =========================================================
-
-IGNORED_FILES = {
-    # Operating system files
-    ".DS_Store",
-    "Thumbs.db",
-
-    # Log files
-    "npm-debug.log",
-    "yarn-debug.log",
-    "yarn-error.log",
-}
-
-
-# =========================================================
 # FILE SIZE LIMIT
 # =========================================================
 
-MAX_FILE_SIZE_BYTES = 2 * 1024 * 1024
+MAX_FILE_SIZE_BYTES = (
+    FileReaderService.MAX_FILE_SIZE_BYTES
+)
 
 
 # =========================================================
@@ -115,31 +64,31 @@ MAX_FILE_SIZE_BYTES = 2 * 1024 * 1024
 
 def parse_repository(repository_path: str):
     """
-    Parse a repository and extract supported source files.
+    Safely parse supported repository source files.
 
     Responsibilities:
-    - Skip unnecessary directories and files.
-    - Validate supported file extensions.
+
+    - Apply centralized file security exclusions.
+    - Reject unsafe filesystem paths.
     - Enforce individual file size limits.
-    - Read source code.
-    - Generate overlapping source chunks.
-    - Preserve repository-relative file paths.
-    - Preserve source line metadata through ChunkService.
-    - Perform Python-specific AST parsing.
+    - Read source using bounded file operations.
+    - Preserve repository-relative paths.
+    - Generate chunks with citation metadata.
+    - Extract Python AST information without
+      reopening or executing source files.
     """
 
     repository_root = Path(repository_path)
 
-    if not repository_root.exists():
-        raise ValueError(
-            f"Repository path does not exist: "
-            f"{repository_path}"
+    if (
+        not FileSecurityService.is_safe_path(
+            repository_root,
+            repository_root,
         )
-
-    if not repository_root.is_dir():
+        or not repository_root.is_dir()
+    ):
         raise ValueError(
-            f"Repository path is not a directory: "
-            f"{repository_path}"
+            "Repository directory is unavailable or unsafe."
         )
 
     files = []
@@ -147,132 +96,127 @@ def parse_repository(repository_path: str):
     file_reader = FileReaderService()
     chunk_service = ChunkService()
 
-    skipped_directories = []
-    skipped_files = []
-    skipped_large_files = []
-
-    ignored_directory_names = {
-        directory.lower()
-        for directory in IGNORED_DIRECTORIES
-    }
-
-    ignored_file_names = {
-        filename.lower()
-        for filename in IGNORED_FILES
-    }
+    skipped_directories = 0
+    skipped_files = 0
+    skipped_large_files = 0
 
     print("\n" + "=" * 60)
-    print(
-        f"SCANNING REPOSITORY: "
-        f"{repository_root.name}"
-    )
+    print("SCANNING REPOSITORY")
     print("=" * 60 + "\n")
 
     for root, dirs, filenames in os.walk(
         repository_root,
         topdown=True,
+        followlinks=False,
     ):
 
         current_path = Path(root)
 
         # -------------------------------------------------
-        # Remove ignored directories before traversal
+        # Validate directories before traversal
         # -------------------------------------------------
 
-        ignored_dirs_in_current_folder = [
-            directory
-            for directory in dirs
-            if directory.lower()
-            in ignored_directory_names
-        ]
+        allowed_directories = []
 
-        if ignored_dirs_in_current_folder:
+        for directory in sorted(dirs):
 
-            for directory in ignored_dirs_in_current_folder:
+            directory_path = (
+                current_path / directory
+            )
 
-                directory_path = (
-                    current_path / directory
+            relative_directory = (
+                directory_path.relative_to(
+                    repository_root
+                ).as_posix()
+            )
+
+            if (
+                FileSecurityService
+                .should_ignore_directory_path(
+                    relative_directory
                 )
+            ):
+                skipped_directories += 1
+                continue
 
-                skipped_directories.append(
-                    directory_path.as_posix()
-                )
+            if not FileSecurityService.is_safe_path(
+                repository_root,
+                directory_path,
+            ):
+                skipped_directories += 1
+                continue
 
-                print(
-                    f"Skipping directory: "
-                    f"{directory_path}"
-                )
+            allowed_directories.append(directory)
 
-        dirs[:] = [
-            directory
-            for directory in dirs
-            if directory.lower()
-            not in ignored_directory_names
-        ]
+        dirs[:] = allowed_directories
 
         # -------------------------------------------------
-        # Process repository files
+        # Process eligible repository files
         # -------------------------------------------------
 
-        for filename in filenames:
+        for filename in sorted(filenames):
 
             file_path = current_path / filename
 
-            # Ignore specifically listed files
+            relative_path = file_path.relative_to(
+                repository_root
+            ).as_posix()
 
-            if filename.lower() in ignored_file_names:
-
-                skipped_files.append(
-                    file_path.as_posix()
-                )
-
-                print(
-                    f"Ignoring file: {file_path}"
-                )
-
+            # Centralized sensitive-file exclusion.
+            if FileSecurityService.should_ignore_path(
+                relative_path
+            ):
+                skipped_files += 1
                 continue
-
-            # Skip unsupported extensions
 
             extension = file_path.suffix.lower()
 
             if extension not in SUPPORTED_EXTENSIONS:
                 continue
 
-            # -------------------------------------------------
-            # Validate file size
-            # -------------------------------------------------
+            # Reject symbolic links, junctions and
+            # unsafe filesystem paths.
+            if not FileSecurityService.is_safe_path(
+                repository_root,
+                file_path,
+            ):
+                skipped_files += 1
+                continue
 
             try:
 
+                if not file_path.is_file():
+                    skipped_files += 1
+                    continue
+
                 file_size = file_path.stat().st_size
 
-            except OSError as error:
+            except OSError:
 
-                print(
-                    f"Unable to access {file_path}: "
-                    f"{error}"
-                )
-
+                skipped_files += 1
                 continue
+
+            # -------------------------------------------------
+            # Validate individual file size
+            # -------------------------------------------------
 
             if file_size > MAX_FILE_SIZE_BYTES:
 
-                skipped_large_files.append(
-                    file_path.as_posix()
-                )
-
-                print(
-                    f"Skipping large file: "
-                    f"{file_path} "
-                    f"({round(file_size / 1024 / 1024, 2)} MB)"
-                )
-
+                skipped_large_files += 1
                 continue
 
-            print(
-                f"Adding file: {file_path}"
+            # -------------------------------------------------
+            # Bounded source reading
+            # -------------------------------------------------
+
+            success, content = file_reader.read_file(
+                file_path
             )
+
+            if not success:
+
+                skipped_files += 1
+                continue
 
             # -------------------------------------------------
             # Build file metadata
@@ -281,10 +225,6 @@ def parse_repository(repository_path: str):
             language = SUPPORTED_EXTENSIONS[
                 extension
             ]
-
-            relative_path = file_path.relative_to(
-                repository_root
-            ).as_posix()
 
             file_info = {
                 "name": file_path.name,
@@ -296,40 +236,26 @@ def parse_repository(repository_path: str):
                     file_size / 1024,
                     2,
                 ),
+                "content": content,
             }
 
             # -------------------------------------------------
-            # Read source file
+            # Generate chunks with citation metadata
             # -------------------------------------------------
 
-            success, content = (
-                file_reader.read_file(file_path)
+            file_info["chunks"] = (
+                chunk_service.chunk_text(
+                    repository_name=repository_root.name,
+                    file_name=file_path.name,
+                    file_path=file_path.as_posix(),
+                    language=language,
+                    text=content,
+                    relative_path=relative_path,
+                )
             )
 
-            if success:
-
-                file_info["content"] = content
-
-                # Generate chunks with citation metadata
-
-                file_info["chunks"] = (
-                    chunk_service.chunk_text(
-                        repository_name=repository_root.name,
-                        file_name=file_path.name,
-                        file_path=file_path.as_posix(),
-                        language=language,
-                        text=content,
-                        relative_path=relative_path,
-                    )
-                )
-
-            else:
-
-                file_info["content"] = ""
-                file_info["chunks"] = []
-
             # -------------------------------------------------
-            # Python-specific AST parsing
+            # Python AST parsing using existing content
             # -------------------------------------------------
 
             if extension == ".py":
@@ -337,21 +263,23 @@ def parse_repository(repository_path: str):
                 try:
 
                     file_info.update(
-                        parse_python_file(
-                            file_path
-                        )
+                        parse_python_source(content)
                     )
 
-                except Exception as error:
+                except (
+                    SyntaxError,
+                    ValueError,
+                    RecursionError,
+                ):
 
-                    print(
-                        f"Python parsing failed for "
-                        f"{file_path}: {error}"
-                    )
-
-            # -------------------------------------------------
-            # Add analyzed file
-            # -------------------------------------------------
+                    # Preserve source chunks so invalid
+                    # Python files remain available for
+                    # repository analysis.
+                    file_info.update({
+                        "functions": [],
+                        "classes": [],
+                        "imports": [],
+                    })
 
             files.append(file_info)
 
@@ -368,18 +296,15 @@ def parse_repository(repository_path: str):
     )
 
     print(
-        f"Directories skipped: "
-        f"{len(skipped_directories)}"
+        f"Directories skipped: {skipped_directories}"
     )
 
     print(
-        f"Files skipped: "
-        f"{len(skipped_files)}"
+        f"Files skipped: {skipped_files}"
     )
 
     print(
-        f"Large files skipped: "
-        f"{len(skipped_large_files)}"
+        f"Large files skipped: {skipped_large_files}"
     )
 
     print("=" * 60 + "\n")

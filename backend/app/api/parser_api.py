@@ -1,10 +1,10 @@
 from fastapi import APIRouter
-from app.parser.repository_parser import parse_repository
+
 
 router = APIRouter()
 
-
-@router.get("/repository/files")
-def repository_files():
-    repository_path = "."  # Temporary: scans backend folder
-    return parse_repository(repository_path)
+# The temporary backend-directory parsing endpoint
+# has been removed for security reasons.
+#
+# Repository ingestion is handled exclusively
+# through the repository upload API.

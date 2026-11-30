@@ -18,6 +18,9 @@ from app.models.code_issue import (
     ScannerResult,
 )
 
+from app.services.file_security_service import (
+    FileSecurityService,
+)
 
 class CodeAnalysisService:
 
@@ -136,24 +139,29 @@ class CodeAnalysisService:
         repository_path: str | Path,
         scan_id: str | None = None,
     ) -> RepositoryScanResult:
-
         started = time.perf_counter()
-
         result = RepositoryScanResult(
             repository_name=repository_name,
             scan_id=scan_id or uuid.uuid4().hex,
             status="running",
         )
-
-        root = Path(repository_path).resolve()
-
-
-        if not root.is_dir():
-            result.status = "failed"
-            result.warnings.append(
-                "Repository directory is unavailable."
+        root = Path(repository_path).absolute()
+        if (
+            not FileSecurityService.is_safe_path(
+                root, root
             )
+            or not root.is_dir()
+        ):
+            result.status = "failed"
+
+            result.warnings.append(
+                "Repository directory is unavailable or unsafe."
+            )
+
             return self._finish(result, started)
+
+        root = root.resolve(strict=True)
+
 
         try:
             with tempfile.TemporaryDirectory(
@@ -268,7 +276,6 @@ class CodeAnalysisService:
             )
 
         return self._finish(result, started)
-
     def _prepare_files(
         self,
         root: Path,
@@ -287,15 +294,33 @@ class CodeAnalysisService:
 
             current_path = Path(current_directory)
 
-            directories[:] = sorted(
-                directory
-                for directory in directories
-                if directory.lower()
-                not in self.IGNORED_DIRECTORIES
-                and not self._is_link(
-                    current_path / directory
-                )
-            )
+            allowed_directories = []
+
+            for directory in sorted(directories):
+
+                candidate = current_path / directory
+
+                relative_directory = candidate.relative_to(
+                    root
+                ).as_posix()
+
+                if (
+                    FileSecurityService
+                    .should_ignore_directory_path(
+                        relative_directory
+                    )
+                ):
+                    continue
+
+                if not FileSecurityService.is_safe_path(
+                    root, candidate
+                ):
+                    skipped += 1
+                    continue
+
+                allowed_directories.append(directory)
+
+            directories[:] = allowed_directories
 
             for filename in sorted(files):
 
@@ -305,17 +330,24 @@ class CodeAnalysisService:
                 source = current_path / filename
 
                 try:
-                    if self._is_link(source):
+
+                    relative_path = source.relative_to(
+                        root
+                    ).as_posix()
+
+                    if FileSecurityService.should_ignore_path(
+                        relative_path
+                    ):
+                        skipped += 1
+                        continue
+
+                    if not FileSecurityService.is_safe_path(
+                        root, source
+                    ):
                         skipped += 1
                         continue
 
                     if not source.is_file():
-                        skipped += 1
-                        continue
-
-                    resolved = source.resolve()
-
-                    if not resolved.is_relative_to(root):
                         skipped += 1
                         continue
 
@@ -333,18 +365,13 @@ class CodeAnalysisService:
                         skipped += 1
                         continue
 
-                    relative_path = source.relative_to(
-                        root
-                    ).as_posix()
-
-                    # Only copy Python source files.
-                    # Repository configuration is not copied.
                     destination = (
                         scan_root
                         / f"source_{len(file_map):05d}.py"
                     )
 
                     with source.open("rb") as input_file:
+
                         content = input_file.read(
                             self.MAX_FILE_SIZE + 1
                         )
@@ -359,14 +386,18 @@ class CodeAnalysisService:
 
                     destination.write_bytes(content)
 
-                    file_map[destination.name] = relative_path
+                    file_map[destination.name] = (
+                        relative_path
+                    )
 
                     total_size += len(content)
 
-                except (OSError, ValueError):
+                except (OSError, ValueError, RuntimeError):
+
                     skipped += 1
 
         return file_map, skipped
+
 
     @staticmethod
     def _is_link(path: Path) -> bool:

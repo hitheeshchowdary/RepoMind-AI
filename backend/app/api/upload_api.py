@@ -1,17 +1,38 @@
+from app.services.rate_limit_service import rate_limiter, REPOSITORY_IMPORT
+from app.services.repository_lifecycle_service import RepositoryLifecycleService
 
 import logging
+import re
+
+from app.services.issue_storage_service import IssueStorageService
+from app.services.lexical_search_service import LexicalSearchService
+from app.vectorstore.chroma_service import ChromaService
 
 from pathlib import Path
 
 from fastapi import (
     APIRouter,
-    UploadFile,
+    BackgroundTasks,
+    Depends,
     File,
     HTTPException,
-    BackgroundTasks,
+    UploadFile,
 )
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
+
+from app.security.auth_dependencies import (
+    require_user,
+    require_trusted_origin,
+)
+
+from app.security.repository_dependencies import (
+    get_ownership_service,
+)
+
+from app.services.repository_ownership_service import (
+    RepositoryOwnershipService,
+)
 
 from app.services.upload_service import (
     UploadService,
@@ -19,6 +40,10 @@ from app.services.upload_service import (
 
 from app.services.repository_service import (
     RepositoryService,
+)
+
+from app.services.repository_metadata_service import (
+    RepositoryMetadataService,
 )
 
 from app.services.analytics_service import (
@@ -29,10 +54,6 @@ from app.services.scan_coordinator_service import (
     ScanCoordinatorService,
 )
 
-from app.services.issue_storage_service import (
-    IssueStorageService,
-)
-
 
 router = APIRouter()
 
@@ -40,38 +61,44 @@ logger = logging.getLogger(__name__)
 
 
 # =========================================
-# CODE SCAN HELPERS
+# RESPONSE AND REQUEST MODELS
 # =========================================
 
-def invalidate_previous_scan(
-    repository_name: str,
-):
-    """
-    Remove previous code scan results when
-    a repository is replaced.
-    """
+class RepositoryFile(BaseModel):
 
-    try:
+    name: str
+    path: str
+    language: str
 
-        IssueStorageService().delete_scan(
-            repository_name
-        )
 
-    except Exception:
+class UploadResponse(BaseModel):
 
-        logger.error(
-            "Unable to invalidate previous code scan."
-        )
+    message: str
+    repository_id: str
+    repository_name: str
+    display_name: str
+    total_files: int
+    languages: list[str]
+    files: list[RepositoryFile]
 
+
+class GitHubRepositoryRequest(BaseModel):
+
+    repository_url: str = Field(
+        ...,
+        min_length=1,
+        max_length=500,
+    )
+
+
+# =========================================
+# CODE SCAN SCHEDULING
+# =========================================
 
 def schedule_code_scan(
     repository_path: Path,
     background_tasks: BackgroundTasks,
 ):
-    """
-    Reserve and schedule automatic static
-    code analysis in the background.
-    """
 
     try:
 
@@ -93,162 +120,258 @@ def schedule_code_scan(
 
     except Exception:
 
-        # Scanner scheduling must not break
-        # successful repository indexing.
-
         logger.error(
             "Unable to schedule automatic code scan."
         )
 
 
 # =========================================
-# RESPONSE AND REQUEST MODELS
+# REPOSITORY LIFECYCLE HELPERS
 # =========================================
 
-class RepositoryFile(BaseModel):
-    """
-    Safe file information returned to the frontend.
-    """
+def mark_repository_failed(
+    ownership_service: RepositoryOwnershipService,
+    owner_id: str,
+    repository_id: str,
+):
 
-    name: str
-    path: str
-    language: str
+    try:
+
+        ownership_service.transition_status(
+            owner_id=owner_id,
+            repository_id=repository_id,
+            expected_status="indexing",
+            new_status="failed",
+        )
+
+    except Exception:
+
+        logger.error(
+            "Unable to update failed repository status."
+        )
 
 
-class UploadResponse(BaseModel):
-    """
-    Response returned after repository upload
-    and analysis.
-    """
+def ensure_metadata_available(
+    repository_id: str,
+):
 
-    message: str
-    repository_name: str
-    total_files: int
-    languages: list[str]
-    files: list[RepositoryFile]
+    # Never overwrite or clean up pre-existing data under a colliding ID.
+    metadata_service = RepositoryMetadataService()
+    dense = ChromaService()
+    if (
+        metadata_service.get_repository(repository_id) is not None
+        or dense.collection.get(
+            where={"repository_name": repository_id}, include=[]
+        )["ids"]
+        or LexicalSearchService().count_chunks(repository_id)
+        or IssueStorageService().get_scan(repository_id) is not None
+    ):
+        raise RuntimeError("Repository identity already exists.")
 
 
-class GitHubRepositoryRequest(BaseModel):
-    """
-    Request body for importing a public
-    GitHub repository.
-    """
+def cleanup_failed_import(repository_id: str) -> bool:
+    """Remove only data belonging to a successfully published new ID."""
+    from app.api.project_api import remove_repository_source
 
-    repository_url: str
+    if not RepositoryOwnershipService.is_valid_repository_id(repository_id):
+        raise ValueError("Invalid repository ID.")
+
+    operations = (
+        ("dense", lambda: ChromaService().delete_repository_chunks(repository_id)),
+        ("lexical", lambda: LexicalSearchService().delete_repository(repository_id)),
+        ("issues", lambda: IssueStorageService().delete_scan(repository_id)),
+        ("metadata", lambda: RepositoryMetadataService().delete_repository(repository_id)),
+        ("source", lambda: remove_repository_source(repository_id)),
+    )
+    success = True
+    for label, operation in operations:
+        try:
+            operation()
+        except Exception:
+            success = False
+            logger.exception("Failed import cleanup incomplete: %s", label)
+    return success
+
+
+def complete_repository_import(
+    repository_path: Path,
+    repository: dict,
+    ownership_service: RepositoryOwnershipService,
+    background_tasks: BackgroundTasks,
+):
+
+    repository_id = repository["repository_id"]
+    with RepositoryLifecycleService.operation(repository_id):
+        owner_id = repository["owner_id"]
+
+        if repository_path.name != repository_id:
+
+            raise RuntimeError(
+                "Repository storage identity mismatch."
+            )
+
+        repository_service = RepositoryService()
+
+        files = repository_service.analyze_repository(
+            repository_path
+        )
+
+        if not files:
+
+            raise ValueError(
+                "No supported repository files were found."
+            )
+
+        analytics_service = AnalyticsService()
+
+        response = analytics_service.build_response(
+            repository_name=repository_id,
+            files=files,
+        )
+
+        response["repository_id"] = repository_id
+
+        response["display_name"] = repository[
+            "display_name"
+        ]
+
+        validated_response = UploadResponse(
+            **response
+        )
+
+        updated = ownership_service.transition_status(
+            owner_id=owner_id,
+            repository_id=repository_id,
+            expected_status="indexing",
+            new_status="ready",
+        )
+
+        if not updated:
+
+            raise RuntimeError(
+                "Repository status transition failed."
+            )
+
+        schedule_code_scan(
+            repository_path,
+            background_tasks,
+        )
+
+        return validated_response
 
 
 # =========================================
-# ZIP REPOSITORY UPLOAD
+# AUTHENTICATED ZIP UPLOAD
 # =========================================
 
 @router.post(
     "/repository/upload",
     response_model=UploadResponse,
 )
-async def upload_repository(
+def upload_repository(
     background_tasks: BackgroundTasks,
     file: UploadFile = File(...),
+    user: dict = Depends(require_user),
+    ownership_service: RepositoryOwnershipService = Depends(
+        get_ownership_service
+    ),
+    _trusted_origin: None = Depends(
+        require_trusted_origin
+    ),
 ):
-    """
-    Upload a repository ZIP file, extract it,
-    analyze it, index it, and schedule
-    background code analysis.
-    """
 
-    if not file.filename:
-
-        raise HTTPException(
-            status_code=400,
-            detail="A file is required.",
-        )
-
-    if not file.filename.lower().endswith(
-        ".zip"
-    ):
-
-        raise HTTPException(
-            status_code=400,
-            detail="Only ZIP files are allowed.",
-        )
+    rate_limiter.check("repository-import", user["user_id"], REPOSITORY_IMPORT)
+    repository = None
 
     try:
 
-        # -----------------------------------------
-        # Save and extract repository
-        # -----------------------------------------
+        filename = file.filename or ""
+
+        if not re.fullmatch(
+            r"[A-Za-z0-9][A-Za-z0-9._ -]*\.zip",
+            filename,
+            re.IGNORECASE,
+        ):
+
+            raise ValueError(
+                "Invalid ZIP filename."
+            )
+
+        display_name = Path(filename).stem
 
         upload_service = UploadService()
 
-        destination, extract_folder = (
-            upload_service.save_and_extract(file)
+        upload_service._validate_repository_name(
+            display_name
         )
 
-        # -----------------------------------------
-        # Invalidate previous code scan
-        # -----------------------------------------
-
-        invalidate_previous_scan(
-            extract_folder.name
+        repository = ownership_service.create_repository(
+            owner_id=user["user_id"],
+            display_name=display_name,
+            source_type="zip",
         )
 
-        # -----------------------------------------
-        # Analyze repository and store chunks
-        # -----------------------------------------
+        repository_id = repository["repository_id"]
 
-        repository_service = (
-            RepositoryService()
-        )
-
-        files = (
-            repository_service.analyze_repository(
-                extract_folder
+        with RepositoryLifecycleService.operation(repository_id):
+            ensure_metadata_available(
+                repository_id
             )
-        )
 
-        # -----------------------------------------
-        # Build JSON-safe response
-        # -----------------------------------------
-
-        analytics_service = (
-            AnalyticsService()
-        )
-
-        response = (
-            analytics_service.build_response(
-                repository_name=extract_folder.name,
-                files=files,
+            _, extract_folder = (
+                upload_service.save_and_extract(
+                    file,
+                    repository_id=repository_id,
+                )
             )
-        )
 
-        # -----------------------------------------
-        # Schedule background code analysis
-        # -----------------------------------------
-
-        schedule_code_scan(
-            extract_folder,
-            background_tasks,
-        )
-
-        return response
+            try:
+                return complete_repository_import(
+                    repository_path=extract_folder,
+                    repository=repository,
+                    ownership_service=ownership_service,
+                    background_tasks=background_tasks,
+                )
+            except Exception:
+                # Storage publication succeeded; no pre-existing ID was accepted.
+                # Only clean an import that is still unpublished to users.
+                current = ownership_service.get_repository(
+                    owner_id=user["user_id"],
+                    repository_id=repository_id,
+                    ready_only=False,
+                )
+                if current is not None and current["status"] == "indexing":
+                    cleanup_failed_import(repository_id)
+                    mark_repository_failed(ownership_service, user["user_id"], repository_id)
+                raise
 
     except ValueError as error:
 
+        if repository is not None:
+
+            mark_repository_failed(
+                ownership_service,
+                user["user_id"],
+                repository["repository_id"],
+            )
+
         raise HTTPException(
             status_code=400,
-            detail=str(error),
-        )
-
-    except RuntimeError as error:
-
-        raise HTTPException(
-            status_code=500,
             detail=str(error),
         )
 
     except Exception:
 
+        if repository is not None:
+
+            mark_repository_failed(
+                ownership_service,
+                user["user_id"],
+                repository["repository_id"],
+            )
+
         logger.error(
-            "Repository ZIP upload failed."
+            "Authenticated ZIP import failed."
         )
 
         raise HTTPException(
@@ -258,110 +381,105 @@ async def upload_repository(
 
 
 # =========================================
-# GITHUB REPOSITORY IMPORT
+# AUTHENTICATED GITHUB IMPORT
 # =========================================
 
 @router.post(
     "/repository/github",
     response_model=UploadResponse,
 )
-async def upload_github_repository(
+def upload_github_repository(
     request: GitHubRepositoryRequest,
     background_tasks: BackgroundTasks,
+    user: dict = Depends(require_user),
+    ownership_service: RepositoryOwnershipService = Depends(
+        get_ownership_service
+    ),
+    _trusted_origin: None = Depends(
+        require_trusted_origin
+    ),
 ):
-    """
-    Clone a public GitHub repository,
-    analyze it, index it, and schedule
-    background code analysis.
-    """
 
-    if not request.repository_url.strip():
-
-        raise HTTPException(
-            status_code=400,
-            detail="GitHub repository URL is required.",
-        )
+    rate_limiter.check("repository-import", user["user_id"], REPOSITORY_IMPORT)
+    repository = None
 
     try:
 
-        # -----------------------------------------
-        # Clone GitHub repository
-        # -----------------------------------------
-
         upload_service = UploadService()
 
-        extract_folder = (
-            upload_service.clone_github_repository(
+        _, display_name = (
+            upload_service._validate_github_url(
                 request.repository_url
             )
         )
 
-        # -----------------------------------------
-        # Invalidate previous code scan
-        # -----------------------------------------
-
-        invalidate_previous_scan(
-            extract_folder.name
+        repository = ownership_service.create_repository(
+            owner_id=user["user_id"],
+            display_name=display_name,
+            source_type="github",
         )
 
-        # -----------------------------------------
-        # Analyze repository and store chunks
-        # -----------------------------------------
+        repository_id = repository["repository_id"]
 
-        repository_service = (
-            RepositoryService()
-        )
-
-        files = (
-            repository_service.analyze_repository(
-                extract_folder
+        with RepositoryLifecycleService.operation(repository_id):
+            ensure_metadata_available(
+                repository_id
             )
-        )
 
-        # -----------------------------------------
-        # Build JSON-safe response
-        # -----------------------------------------
-
-        analytics_service = (
-            AnalyticsService()
-        )
-
-        response = (
-            analytics_service.build_response(
-                repository_name=extract_folder.name,
-                files=files,
+            extract_folder = (
+                upload_service.clone_github_repository(
+                    request.repository_url,
+                    repository_id=repository_id,
+                )
             )
-        )
 
-        # -----------------------------------------
-        # Schedule background code analysis
-        # -----------------------------------------
-
-        schedule_code_scan(
-            extract_folder,
-            background_tasks,
-        )
-
-        return response
+            try:
+                return complete_repository_import(
+                    repository_path=extract_folder,
+                    repository=repository,
+                    ownership_service=ownership_service,
+                    background_tasks=background_tasks,
+                )
+            except Exception:
+                # Storage publication succeeded; no pre-existing ID was accepted.
+                # Only clean an import that is still unpublished to users.
+                current = ownership_service.get_repository(
+                    owner_id=user["user_id"],
+                    repository_id=repository_id,
+                    ready_only=False,
+                )
+                if current is not None and current["status"] == "indexing":
+                    cleanup_failed_import(repository_id)
+                    mark_repository_failed(ownership_service, user["user_id"], repository_id)
+                raise
 
     except ValueError as error:
 
+        if repository is not None:
+
+            mark_repository_failed(
+                ownership_service,
+                user["user_id"],
+                repository["repository_id"],
+            )
+
         raise HTTPException(
             status_code=400,
-            detail=str(error),
-        )
-
-    except RuntimeError as error:
-
-        raise HTTPException(
-            status_code=500,
             detail=str(error),
         )
 
     except Exception:
 
+        if repository is not None:
+
+            mark_repository_failed(
+                ownership_service,
+                user["user_id"],
+                repository["repository_id"],
+            )
+
         logger.error(
-            "GitHub repository import failed."
+            "Authenticated GitHub import failed."
         )
 
         raise HTTPException(

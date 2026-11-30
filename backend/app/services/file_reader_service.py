@@ -1,30 +1,48 @@
+
 from pathlib import Path
 
 
 class FileReaderService:
     """
-    Service responsible for reading source code files safely.
+    Read source files with a strict byte limit.
     """
 
-    def read_file(self, file_path: Path):
-        """
-        Reads the content of a file.
+    MAX_FILE_SIZE_BYTES = 2 * 1024 * 1024
 
-        Args:
-            file_path (Path): Path to the file.
-
-        Returns:
-            tuple:
-                (True, content) if successful
-                (False, "") if failed
-        """
+    def read_file(
+        self,
+        file_path: Path,
+    ) -> tuple[bool, str]:
 
         try:
-            with open(file_path, "r", encoding="utf-8") as file:
-                content = file.read()
+
+            file_path = Path(file_path)
+
+            if not file_path.is_file():
+                return False, ""
+
+            if (
+                file_path.stat().st_size
+                > self.MAX_FILE_SIZE_BYTES
+            ):
+                return False, ""
+
+            with file_path.open("rb") as file:
+
+                raw_content = file.read(
+                    self.MAX_FILE_SIZE_BYTES + 1
+                )
+
+            if (
+                len(raw_content)
+                > self.MAX_FILE_SIZE_BYTES
+            ):
+                return False, ""
+
+            content = raw_content.decode("utf-8")
 
             return True, content
 
-        except Exception as e:
-            print(f"Error reading {file_path}: {e}")
+        except (OSError, UnicodeError, ValueError):
+
             return False, ""

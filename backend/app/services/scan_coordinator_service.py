@@ -1,3 +1,4 @@
+from app.services.repository_lifecycle_service import RepositoryLifecycleService
 
 import logging
 import threading
@@ -33,18 +34,19 @@ class ScanCoordinatorService:
         replace: bool = False,
     ) -> RepositoryScanResult | None:
 
-        result = RepositoryScanResult(
-            repository_name=repository_name,
-            scan_id=uuid.uuid4().hex,
-            status="pending",
-        )
+        with RepositoryLifecycleService.operation(repository_name):
+            result = RepositoryScanResult(
+                repository_name=repository_name,
+                scan_id=uuid.uuid4().hex,
+                status="pending",
+            )
 
-        reserved = self.storage.reserve_scan(
-            result,
-            replace=replace,
-        )
+            reserved = self.storage.reserve_scan(
+                result,
+                replace=replace,
+            )
 
-        return result if reserved else None
+            return result if reserved else None
 
     def run_scan(
         self,
@@ -53,66 +55,67 @@ class ScanCoordinatorService:
         scan_id: str,
     ) -> None:
 
-        # Limit scanner concurrency within this process.
-        with self._scan_lock:
-
-            try:
-
-                current = self.storage.get_scan(
-                    repository_name
-                )
-
-                if (
-                    current is None
-                    or current.scan_id != scan_id
-                    or current.status != "pending"
-                ):
-                    return
-
-                running = current.model_copy(
-                    update={"status": "running"}
-                )
-
-                if not self.storage.update_scan_if_current(
-                    running
-                ):
-                    return
-
-                scanner = CodeAnalysisService()
-
-                result = scanner.scan_repository(
-                    repository_name=repository_name,
-                    repository_path=repository_path,
-                    scan_id=scan_id,
-                )
-
-                self.storage.update_scan_if_current(
-                    result
-                )
-
-            except Exception:
-
-                logger.error(
-                    "Repository code scan failed."
-                )
-
-                failed = RepositoryScanResult(
-                    repository_name=repository_name,
-                    scan_id=scan_id,
-                    status="failed",
-                    warnings=[
-                        "Code analysis could not be completed."
-                    ],
-                )
+        with RepositoryLifecycleService.operation(repository_name):
+            # Limit scanner concurrency within this process.
+            with self._scan_lock:
 
                 try:
 
+                    current = self.storage.get_scan(
+                        repository_name
+                    )
+
+                    if (
+                        current is None
+                        or current.scan_id != scan_id
+                        or current.status != "pending"
+                    ):
+                        return
+
+                    running = current.model_copy(
+                        update={"status": "running"}
+                    )
+
+                    if not self.storage.update_scan_if_current(
+                        running
+                    ):
+                        return
+
+                    scanner = CodeAnalysisService()
+
+                    result = scanner.scan_repository(
+                        repository_name=repository_name,
+                        repository_path=repository_path,
+                        scan_id=scan_id,
+                    )
+
                     self.storage.update_scan_if_current(
-                        failed
+                        result
                     )
 
                 except Exception:
 
                     logger.error(
-                        "Unable to persist failed scan status."
+                        "Repository code scan failed."
                     )
+
+                    failed = RepositoryScanResult(
+                        repository_name=repository_name,
+                        scan_id=scan_id,
+                        status="failed",
+                        warnings=[
+                            "Code analysis could not be completed."
+                        ],
+                    )
+
+                    try:
+
+                        self.storage.update_scan_if_current(
+                            failed
+                        )
+
+                    except Exception:
+
+                        logger.error(
+                            "Unable to persist failed scan status."
+                        )
