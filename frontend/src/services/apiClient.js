@@ -13,10 +13,48 @@ export class ApiError extends Error {
   }
 }
 
+const CLOUD_CONSENT_KEY = 'RepoMind_cloud_consent'
+const CLOUD_CONSENT_VERSION = 'v1'
+
 let sessionGeneration = 0
+let cloudConsentAccepted = false
+
+function hasCloudConsent() {
+  if (cloudConsentAccepted) return true
+
+  try {
+    return sessionStorage.getItem(CLOUD_CONSENT_KEY) === CLOUD_CONSENT_VERSION
+  } catch {
+    return false
+  }
+}
+
+function saveCloudConsent() {
+  cloudConsentAccepted = true
+
+  try {
+    sessionStorage.setItem(
+      CLOUD_CONSENT_KEY,
+      CLOUD_CONSENT_VERSION,
+    )
+  } catch {
+    // In-memory consent remains available.
+  }
+}
+
+function clearCloudConsent() {
+  cloudConsentAccepted = false
+
+  try {
+    sessionStorage.removeItem(CLOUD_CONSENT_KEY)
+  } catch {
+    // Storage may be unavailable.
+  }
+}
 
 export function invalidateApiSession() {
   sessionGeneration += 1
+  clearCloudConsent()
 }
 
 function getErrorMessage(status, data, retryAfter) {
@@ -80,16 +118,38 @@ export async function apiRequest(
 
   const requestGeneration = sessionGeneration
   const headers = new Headers(options.headers)
-  const consentPaths = ['/chat', '/repository/upload', '/repository/github']
-  if (String(options.method || 'GET').toUpperCase() === 'POST' && consentPaths.includes(path)) {
-    const accepted = window.confirm(
-      'RepoMind AI stores imported repositories and completed conversations on its server. ' +
-      'When using cloud AI, your question and relevant source code excerpts may be sent to Google Gemini for processing. ' +
-      'Do not submit secrets, personal data, or confidential code. Only submit content you are authorized to share. ' +
-      'Select OK to acknowledge and continue, or Cancel to stop this request.'
+  headers.set('X-RepoMind-Session', sessionGeneration)
+  const consentPaths = [
+    '/chat',
+    '/repository/upload',
+    '/repository/github',
+  ]
+
+  if (
+    String(options.method || 'GET').toUpperCase() === 'POST' &&
+    consentPaths.includes(path)
+  ) {
+    if (!hasCloudConsent()) {
+      const accepted = window.confirm(
+        'RepoMind AI stores imported repositories and completed conversations on its server.\n\n' +
+        'Your questions and relevant source code excerpts may be sent to Google Gemini for processing.\n\n' +
+        'Do not submit secrets, personal data, or confidential code. Only submit content you are authorized to share.\n\n' +
+        'Select OK to acknowledge cloud processing for this session, or Cancel to stop.'
+      )
+
+      if (!accepted) {
+        throw new ApiError(
+          'Request cancelled. Cloud processing consent was not granted.'
+        )
+      }
+
+      saveCloudConsent()
+    }
+
+    headers.set(
+      'X-RepoMind-Cloud-Consent',
+      CLOUD_CONSENT_VERSION,
     )
-    if (!accepted) throw new ApiError('Request cancelled. Cloud processing consent was not granted.')
-    headers.set('X-RepoMind-Cloud-Consent', 'v1')
   }
 
   let response
