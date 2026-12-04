@@ -1,3 +1,4 @@
+from app.services.evidence_quality_service import EvidenceQualityService
 import re
 
 
@@ -187,6 +188,10 @@ class QuestionService:
 
         if not normalized_question:
             return "general"
+
+        inventory = EvidenceQualityService.inventory_intent(question)
+        if inventory:
+            return inventory
 
         # -----------------------------------------
         # File-specific question

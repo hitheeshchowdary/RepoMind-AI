@@ -1,37 +1,73 @@
+import {
+  apiRequest,
+  jsonRequest,
+} from './apiClient'
 
-const API_BASE_URL =
-  import.meta.env.VITE_API_BASE_URL || 'http://localhost:8000'
+import {
+  validateRepositoryId,
+} from './projectService'
 
 export async function askRepositoryQuestion({
+  repositoryId,
   repositoryName,
   question,
   topK = 5,
+  signal,
 }) {
-  const response = await fetch(`${API_BASE_URL}/chat`, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify({
-      repository_name: repositoryName,
-      question,
-      top_k: topK,
-    }),
-  })
+  const id = validateRepositoryId(
+    repositoryId ?? repositoryName,
+  )
 
-  let data
-
-  try {
-    data = await response.json()
-  } catch {
-    throw new Error('The backend returned an invalid response.')
+  if (
+    typeof question !== 'string' ||
+    !question.trim()
+  ) {
+    throw new Error('Please enter a question.')
   }
 
-  if (!response.ok) {
+  const normalizedQuestion = question.trim()
+
+  if (normalizedQuestion.length > 2000) {
     throw new Error(
-      data?.detail || 'Unable to get an answer from RepoMind AI.',
+      'Questions must not exceed 2,000 characters.',
     )
   }
 
-  return data
+  if (
+    !Number.isInteger(topK) ||
+    topK < 1 ||
+    topK > 10
+  ) {
+    throw new Error(
+      'The retrieval limit must be between 1 and 10.',
+    )
+  }
+
+  return apiRequest(
+    '/chat',
+    jsonRequest(
+      'POST',
+      {
+        repository_name: id,
+        question: normalizedQuestion,
+        top_k: topK,
+      },
+      signal,
+    ),
+  )
+}
+
+export async function getChatHistory(repositoryId, signal) {
+  const id = validateRepositoryId(repositoryId)
+  const data = await apiRequest(`/chat/history/${id}`, { method: 'GET', signal })
+  if (!Array.isArray(data?.turns)) throw new Error('Invalid conversation history.')
+  return data.turns.flatMap(turn => [
+    { id: `turn-${turn.turn_id}-user`, role: 'user', content: turn.question },
+    { id: `turn-${turn.turn_id}-assistant`, role: 'assistant', content: turn.answer, sources: turn.sources || [] },
+  ])
+}
+
+export function clearChatHistory(repositoryId, signal) {
+  const id = validateRepositoryId(repositoryId)
+  return apiRequest(`/chat/history/${id}`, { method: 'DELETE', signal })
 }

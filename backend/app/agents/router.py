@@ -1,4 +1,3 @@
-
 from app.services.question_service import QuestionService
 from app.agents.state import AgentState
 
@@ -26,6 +25,8 @@ class AgentRouter:
             "technology",
             "general",
             "project_structure",
+            "test_inventory",
+            "python_inventory",
         }
 
         if question_type in simple_types:

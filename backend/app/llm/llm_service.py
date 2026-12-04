@@ -1,10 +1,10 @@
-
 import os
 import time
 import logging
 
 import httpx
 from ollama import Client
+from app.security.production_guard import reserve_gemini_attempt
 
 
 logger = logging.getLogger(__name__)
@@ -191,6 +191,7 @@ class LLMService:
             }
         }
 
+        reserve_gemini_attempt()
         start_time = time.perf_counter()
 
         try:

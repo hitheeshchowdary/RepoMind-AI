@@ -1,5 +1,7 @@
-
+from app.services.evidence_quality_service import EvidenceQualityService
 import re
+from app.services.local_reranker import LocalReranker
+from app.services.adaptive_evidence import AdaptiveEvidence
 
 from pathlib import PurePosixPath
 
@@ -116,6 +118,7 @@ class EvidenceSelectionService:
         symbols = set(targets["symbols"])
 
         normalized = question.lower()
+        topic = EvidenceQualityService.topic(question)
 
         wants_tests = bool(re.search(
             r"\b(test\w*|testing|unit tests)\b",
@@ -167,6 +170,12 @@ class EvidenceSelectionService:
             filename = properties["filename"]
 
             content = chunk["content"]
+            explicitly_requested = filename in filenames
+            if EvidenceQualityService.artifact(chunk) and not (explicitly_requested or wants_evaluation):
+                continue
+            if EvidenceQualityService.echo(question, chunk) and not explicitly_requested and not symbols:
+                if not EvidenceQualityService.implementation_score(topic, chunk):
+                    continue
 
             original_relevance = self._overlap(
                 question_tokens,
@@ -200,6 +209,8 @@ class EvidenceSelectionService:
                 + 0.25 * expanded_relevance
                 + 0.10 * filename_relevance
             )
+
+            score += EvidenceQualityService.implementation_score(topic, chunk)
 
             # Exact filename and definition priority.
 
@@ -268,12 +279,34 @@ class EvidenceSelectionService:
             )
         )
 
+        # Preserve exact file/symbol priority. Learned ranking is opt-in.
+        if not filenames and not symbols and top_k <= LocalReranker.MAX_CANDIDATES:
+            if AdaptiveEvidence.enabled() and LocalReranker.enabled():
+                scored = AdaptiveEvidence.pool(scored, LocalReranker.MAX_CANDIDATES)
+            scored = LocalReranker.rerank(question, scored)
+
         # Specific symbol and file questions need
         # concentrated evidence, not forced diversity.
 
         if filenames or symbols:
 
             selected = scored[:top_k]
+
+        elif AdaptiveEvidence.enabled():
+            selected = AdaptiveEvidence.select(
+                question, scored, top_k, wants_tests, wants_evaluation,
+                wants_style, wants_dependencies
+            )
+
+        elif topic:
+            selected = []
+            counts = {}
+            remaining = list(scored)
+            while remaining and len(selected) < top_k:
+                best = max(remaining, key=lambda c: c["selection_score"] - 0.18 * counts.get(c["file_path"], 0))
+                selected.append(best)
+                remaining.remove(best)
+                counts[best["file_path"]] = counts.get(best["file_path"], 0) + 1
 
         elif ArchitectureRoleService.preferred_roles(question):
 

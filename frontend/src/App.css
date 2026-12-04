@@ -4494,3 +4494,10 @@ input {
 .markdown-answer > :last-child {
   margin-bottom: 0;
 }
+
+/* Authenticated project history */
+.rm-project-panel { margin: 0 auto 22px; text-align: left; display: grid; gap: 8px; }
+.rm-project-panel h2 { margin: 0 0 6px; font-size: 18px; }
+.rm-project-panel p { color: #aeb6c6; font-size: 14px; }
+.rm-account-email { color: #aeb6c6; font-size: 12px; max-width: 190px; overflow: hidden; text-overflow: ellipsis; }
+@media (max-width: 700px) { .rm-account-email { display: none; } .navbar .nav-links { gap: 8px; } .workspace-actions { flex-wrap: wrap; } }

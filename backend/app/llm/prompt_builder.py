@@ -1,4 +1,3 @@
-
 from app.services.citation_service import CitationService
 
 
@@ -52,6 +51,14 @@ STRICT RULES:
 14. Accuracy is more important than completeness.
 
 15. Use concise headings and bullet points when useful.
+
+16. Answer the requested behavior, not UI suggestions, search rules,
+    or documentation that merely repeats the question. Prefer actual
+    implementation and use documentation only as supplementary evidence.
+
+17. For implementation questions, explain the entry point, major steps,
+    and relevant components when the supplied evidence establishes them.
+    Do not fill missing details with guesses.
 
 Example citation format:
 

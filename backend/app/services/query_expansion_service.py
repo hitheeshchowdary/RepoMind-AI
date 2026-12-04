@@ -1,4 +1,4 @@
-
+from app.services.evidence_quality_service import EvidenceQualityService
 import re
 
 from app.services.exact_search_service import ExactSearchService
@@ -117,6 +117,11 @@ class QueryExpansionService:
             return [question]
 
         queries = [question]
+        topic = EvidenceQualityService.topic(question)
+        if topic == "api":
+            return [question, "HTTP route endpoint controller request response handler", "API router registration application startup middleware", "API authentication authorization request validation"]
+        if topic == "parsing":
+            return [question, "parser source file read extraction implementation", "repository traversal file scanning supported extensions", "parse syntax tree functions classes imports", "archive extraction ingestion chunk generation"]
 
         if re.search(
             r"\b(agentic|agents?|rag|langgraph)\b",

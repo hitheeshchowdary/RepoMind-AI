@@ -1,4 +1,20 @@
 import os
+from pathlib import Path
+
+from dotenv import load_dotenv
+
+# Load backend configuration before initializing services.
+BACKEND_DIR = Path(__file__).resolve().parent.parent
+
+load_dotenv(
+    dotenv_path=BACKEND_DIR / ".env",
+    override=False,
+)
+
+from app.security.production_guard import RequestGuard, production_enabled, validate_production
+
+validate_production()
+
 from fastapi import FastAPI
 from fastapi.middleware.cors import (
     CORSMiddleware,
@@ -54,8 +70,13 @@ allowed_origins = [
     "http://127.0.0.1:5173",
 ]
 
-if frontend_origin:
+if production_enabled():
+    allowed_origins = [frontend_origin]
+elif frontend_origin:
     allowed_origins.append(frontend_origin)
+
+# Register CORS outside the request guard so errors retain CORS headers.
+app.add_middleware(RequestGuard)
 
 app.add_middleware(
     CORSMiddleware,
@@ -63,6 +84,7 @@ app.add_middleware(
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
+    expose_headers=["Retry-After"],
 )
 
 # =========================================

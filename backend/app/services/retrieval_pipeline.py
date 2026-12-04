@@ -1,5 +1,8 @@
 
 import time
+from app.services.local_reranker import LocalReranker
+from app.services.adaptive_evidence import AdaptiveEvidence
+from app.services.exact_search_service import ExactSearchService
 
 from app.services.symbol_context_service import (
     SymbolContextService
@@ -124,46 +127,60 @@ class RetrievalPipeline:
             else max(top_k, 10)
         )
 
+        targets = ExactSearchService.extract_targets(question)
+        if (LocalReranker.enabled() and not file_name
+                and not targets["filenames"] and not targets["symbols"]):
+            candidate_limit = max(candidate_limit, 25)
+
+        adaptive = (AdaptiveEvidence.enabled() and expand and not file_name
+                    and not targets["filenames"] and not targets["symbols"])
+        if adaptive:
+            candidate_limit = max(candidate_limit, 25)
+            queries = list(dict.fromkeys([*queries, *AdaptiveEvidence.focus_queries(question, queries)]))[:15]
+
         # Retrieve candidates for every query.
 
-        for query in queries:
+        def collect(search_queries):
+            for query in search_queries:
 
-            results = self.hybrid.search_chunks(
-                repository_name=repository_name,
-                query=query,
-                top_k=candidate_limit,
-                file_name=file_name
-            )
+                results = self.hybrid.search_chunks(
+                    repository_name=repository_name,
+                    query=query,
+                    top_k=candidate_limit,
+                    file_name=file_name
+                )
 
-            for chunk in results:
+                for chunk in results:
 
-                chunk_id = chunk["chunk_id"]
+                    chunk_id = chunk["chunk_id"]
 
-                if (
-                    chunk["repository_name"]
-                    != repository_name
-                ):
-                    raise RuntimeError(
-                        "Repository evidence mismatch."
-                    )
+                    if (
+                        chunk["repository_name"]
+                        != repository_name
+                    ):
+                        raise RuntimeError(
+                            "Repository evidence mismatch."
+                        )
 
-                if file_name and (
-                    chunk["file_name"] != file_name
-                ):
-                    continue
+                    if file_name and (
+                        chunk["file_name"] != file_name
+                    ):
+                        continue
 
-                previous = collected.get(chunk_id)
+                    previous = collected.get(chunk_id)
 
-                if previous is None:
+                    if previous is None:
 
-                    collected[chunk_id] = chunk
+                        collected[chunk_id] = chunk
 
-                elif (
-                    chunk["rrf_score"]
-                    > previous["rrf_score"]
-                ):
+                    elif (
+                        chunk["rrf_score"]
+                        > previous["rrf_score"]
+                    ):
 
-                    collected[chunk_id] = chunk
+                        collected[chunk_id] = chunk
+
+        collect(queries)
 
         # Select final evidence.
 
@@ -173,6 +190,19 @@ class RetrievalPipeline:
             expanded_queries=queries,
             top_k=top_k
         )
+
+        if adaptive:
+            followups = AdaptiveEvidence.dependency_queries(question, selected, queries)
+            if followups:
+                before = len(collected)
+                collect(followups)
+                queries.extend(followups)
+                if len(collected) > before:
+                    selected = self.selector.select(
+                        question=question, candidates=list(collected.values()),
+                        expanded_queries=queries, top_k=top_k
+                    )
+                print(f"[AdaptiveEvidence] Recovery queries: {len(followups)} | New candidates: {len(collected)-before}")
 
         if broad_question:
             print(

@@ -1,3 +1,4 @@
+from app.services.evidence_quality_service import EvidenceQualityService
 import re
 import time
 
@@ -152,6 +153,15 @@ class ChatService:
         # -----------------------------------------
         # 3. Route project structure questions
         # -----------------------------------------
+
+        if question_type in {"test_inventory", "python_inventory"}:
+            return {
+                "answer": EvidenceQualityService.inventory(
+                    files, question_type, repository_name=repository_name
+                ),
+                "sources": [],
+                "question_type": question_type,
+            }
 
         if question_type == "project_structure":
 

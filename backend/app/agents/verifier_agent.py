@@ -1,4 +1,4 @@
-
+from app.services.evidence_quality_service import EvidenceQualityService
 from app.agents.state import AgentState
 from app.services.code_tokenizer import CodeTokenizer
 from app.services.exact_search_service import ExactSearchService
@@ -58,6 +58,7 @@ class EvidenceVerifier:
             - self.GENERIC_TERMS
         )
 
+        topic = EvidenceQualityService.topic(question)
         valid = []
 
         matched_terms = set()
@@ -179,6 +180,12 @@ class EvidenceVerifier:
         elif symbols:
 
             sufficient = exact_definition_found
+
+        elif topic:
+            sufficient = any(
+                EvidenceQualityService.implementation_score(topic, chunk) >= 0.38
+                for chunk in valid
+            )
 
         elif question_type == "architecture":
 

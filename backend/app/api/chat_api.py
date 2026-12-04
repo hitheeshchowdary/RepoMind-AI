@@ -1,10 +1,11 @@
-from app.services.rate_limit_service import rate_limiter, REPOSITORY_CHAT
+from app.services.rate_limit_service import rate_limiter, REPOSITORY_CHAT, REPOSITORY_READ
 from app.services.repository_lifecycle_service import RepositoryLifecycleService
 
 import logging
 
 from fastapi import (
     APIRouter,
+    Response,
     Depends,
     HTTPException,
 )
@@ -133,7 +134,7 @@ def chat(
                 }
             )
 
-            return {
+            response = ChatResponse.model_validate({
                 "answer": result.get(
                     "answer",
                     "I couldn't find enough information "
@@ -143,7 +144,11 @@ def chat(
                     "sources",
                     [],
                 ),
-            }
+            }).model_dump(mode="json")
+            ownership_service.save_chat_turn(
+                user["user_id"], repository["repository_id"], request.question.strip(), response
+            )
+            return response
 
         except ValueError:
 
@@ -180,3 +185,40 @@ def chat(
                 status_code=500,
                 detail="Unable to generate a repository answer.",
             )
+
+
+@router.get("/chat/history/{repository_id}")
+def get_chat_history(
+    repository_id: str,
+    response: Response,
+    user: dict = Depends(require_user),
+    ownership_service: RepositoryOwnershipService = Depends(get_ownership_service),
+):
+    rate_limiter.check("repository-read", user["user_id"], REPOSITORY_READ)
+    with RepositoryLifecycleService.operation(repository_id):
+        authorize_repository(repository_id, user, ownership_service, ready_only=True)
+        try:
+            turns = ownership_service.get_chat_history(user["user_id"], repository_id)
+        except LookupError:
+            raise HTTPException(status_code=404, detail="Repository not found.")
+        response.headers["Cache-Control"] = "no-store"
+        return {"turns": turns}
+
+
+@router.delete("/chat/history/{repository_id}")
+def clear_chat_history(
+    repository_id: str,
+    response: Response,
+    user: dict = Depends(require_user),
+    ownership_service: RepositoryOwnershipService = Depends(get_ownership_service),
+    _trusted_origin: None = Depends(require_trusted_origin),
+):
+    rate_limiter.check("repository-chat", user["user_id"], REPOSITORY_CHAT)
+    with RepositoryLifecycleService.operation(repository_id):
+        authorize_repository(repository_id, user, ownership_service, ready_only=True)
+        try:
+            ownership_service.clear_chat_history(user["user_id"], repository_id)
+        except LookupError:
+            raise HTTPException(status_code=404, detail="Repository not found.")
+        response.headers["Cache-Control"] = "no-store"
+        return {"cleared": True}

@@ -1,0 +1,77 @@
+name: repomind-ai
+
+services:
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+
+    restart: unless-stopped
+
+    env_file:
+      - ./backend/.env
+
+    environment:
+      REPOMIND_PRODUCTION: "false"
+      AUTH_LOCAL_DEV: "true"
+      FRONTEND_ORIGIN: "http://localhost:8080"
+
+      LLM_PROVIDER: gemini
+      LLM_ALLOW_CLOUD: "true"
+      LLM_ALLOW_LOCAL_FALLBACK: "false"
+
+      HF_HOME: /models/huggingface
+      TOKENIZERS_PARALLELISM: "false"
+
+      OMP_NUM_THREADS: "4"
+      MKL_NUM_THREADS: "4"
+
+    expose:
+      - "8000"
+
+    volumes:
+      - repository_data:/app/data
+      - repository_uploads:/app/uploads
+      - chroma_storage:/app/chroma_db
+      - model_cache:/models
+
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=5)"
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 300s
+
+    mem_limit: 5g
+    cpus: 6.0
+
+    security_opt:
+      - no-new-privileges:true
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+      args:
+        VITE_API_BASE_URL: /api
+
+    restart: unless-stopped
+
+    ports:
+      - "127.0.0.1:8080:80"
+
+    depends_on:
+      backend:
+        condition: service_healthy
+
+    mem_limit: 256m
+
+volumes:
+  repository_data:
+  repository_uploads:
+  chroma_storage:
+  model_cache:

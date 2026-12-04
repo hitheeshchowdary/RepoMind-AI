@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import CodeIssues from "./CodeIssues";
-import { askRepositoryQuestion } from "../services/chatService";
+import { askRepositoryQuestion, getChatHistory, clearChatHistory } from "../services/chatService";
 import MarkdownAnswer from "./MarkdownAnswer";
 
-const CHAT_STORAGE_KEY = "RepoMind_repository_chat_histories_v2";
+
 
 /* =========================================================
    QUESTION SUGGESTION ENGINE
@@ -543,7 +543,7 @@ function getSourceRelevance(source) {
   return Number.isFinite(numericValue) ? numericValue : null;
 }
 
-/* Unique IDs that cannot collide with messages restored from localStorage. */
+/* Unique IDs for chat messages. */
 function createMessageId() {
   if (typeof crypto !== "undefined" && crypto.randomUUID) {
     return `message-${crypto.randomUUID()}`;
@@ -562,42 +562,45 @@ function RepositoryWorkspace({
   onNewProject,
   onSelectProject,
   onRemoveProject,
+  onLogout,
+  busy,
+  projectError,
+  activeView,
+  setActiveView,
 }) {
   const textareaRef = useRef(null);
   const chatEndRef = useRef(null);
 
-  const repositoryName = repository?.repository_name || "repository";
+  const repositoryName = repository.repository_id;
+  const displayName = repository.display_name;
+  const chatController = useRef(null);
+  useEffect(() => () => chatController.current?.abort(), []);
 
   /* ---------------- STATE ---------------- */
-  const [activeView, setActiveView] = useState("chat");
+  const [sidebarOpen, setSidebarOpen] = useState(true);
+  const [fileSearch, setFileSearch] = useState("");
   const [question, setQuestion] = useState("");
   const [isAsking, setIsAsking] = useState(false);
   const [error, setError] = useState("");
 
-  const [chatHistories, setChatHistories] = useState(() => {
-    try {
-      const savedHistories = localStorage.getItem(CHAT_STORAGE_KEY);
+  const [messages, setMessages] = useState([]);
+  const [historyLoading, setHistoryLoading] = useState(true);
+  const [historyError, setHistoryError] = useState("");
+  const [historyRetry, setHistoryRetry] = useState(0);
+  const [isClearing, setIsClearing] = useState(false);
+  const historyReady = !historyLoading && !historyError && !isClearing;
 
-      if (!savedHistories) return {};
-
-      const parsedHistories = JSON.parse(savedHistories);
-
-      if (
-        parsedHistories &&
-        typeof parsedHistories === "object" &&
-        !Array.isArray(parsedHistories)
-      ) {
-        return parsedHistories;
-      }
-
-      return {};
-    } catch (storageError) {
-      console.error("Unable to load chat histories:", storageError);
-      return {};
-    }
-  });
-
-  const messages = chatHistories[repositoryName] || [];
+  useEffect(() => {
+    const controller = new AbortController();
+    getChatHistory(repositoryName, controller.signal).then(items => {
+      if (!controller.signal.aborted) { setMessages(items); setHistoryError(""); }
+    }).catch(err => {
+      if (!controller.signal.aborted) setHistoryError(err.message || "Unable to load chat history.");
+    }).finally(() => {
+      if (!controller.signal.aborted) setHistoryLoading(false);
+    });
+    return () => controller.abort();
+  }, [repositoryName, historyRetry]);
 
   const repositoryFiles = repository?.files;
   const files = useMemo(
@@ -625,16 +628,6 @@ function RepositoryWorkspace({
     () => buildQuestionSuggestions({ repository, count: 5 }),
     [repository],
   );
-
-  /* ---------------- CHAT HISTORY STORAGE ---------------- */
-
-  useEffect(() => {
-    try {
-      localStorage.setItem(CHAT_STORAGE_KEY, JSON.stringify(chatHistories));
-    } catch (storageError) {
-      console.error("Unable to save chat histories:", storageError);
-    }
-  }, [chatHistories]);
 
   /* ---------------- AUTO SCROLL ---------------- */
 
@@ -667,27 +660,7 @@ function RepositoryWorkspace({
   /* ---------------- ADD MESSAGE ---------------- */
 
   const addMessage = (message) => {
-    setChatHistories((currentHistories) => {
-      const currentMessages = currentHistories[repositoryName] || [];
-
-      return {
-        ...currentHistories,
-        [repositoryName]: [...currentMessages, message],
-      };
-    });
-  };
-
-  /* ---------------- REMOVE CHAT HISTORY ---------------- */
-
-  // Persisting is handled by the effect above; no side effects in the updater.
-  const removeChatHistory = (projectName) => {
-    setChatHistories((currentHistories) => {
-      const updatedHistories = { ...currentHistories };
-
-      delete updatedHistories[projectName];
-
-      return updatedHistories;
-    });
+    setMessages(current => [...current, message]);
   };
 
   /* ---------------- ASK QUESTION ---------------- */
@@ -699,7 +672,9 @@ function RepositoryWorkspace({
 
     const trimmedQuestion = rawQuestion.trim();
 
-    if (!trimmedQuestion || isAsking) return;
+    if (!trimmedQuestion || !historyReady || isAsking || busy || chatController.current) return;
+    const controller = new AbortController();
+    chatController.current = controller;
 
     addMessage({
       id: createMessageId(),
@@ -716,7 +691,9 @@ function RepositoryWorkspace({
         repositoryName,
         question: trimmedQuestion,
         topK: 5,
+        signal: controller.signal,
       });
+      if (controller.signal.aborted) return;
 
       addMessage({
         id: createMessageId(),
@@ -732,7 +709,20 @@ function RepositoryWorkspace({
           count: 5,
         }),
       });
+      try {
+        const saved = await getChatHistory(repositoryName, controller.signal);
+        if (!controller.signal.aborted) {
+          const last = saved.at(-1);
+          if (last?.content === data?.answer && saved.at(-2)?.content === trimmedQuestion) {
+            last.suggestions = buildQuestionSuggestions({ repository, currentQuestion: trimmedQuestion, currentAnswer: data.answer, previousMessages: messages, count: 5 });
+          }
+          setMessages(saved);
+        }
+      } catch (historyLoadError) {
+        if (!controller.signal.aborted) setHistoryError(historyLoadError.message || "Answer saved. Reload history to continue.");
+      }
     } catch (chatError) {
+      if (controller.signal.aborted || chatError.name === "AbortError") return;
       console.error("Chat error:", chatError);
 
       const errorMessage =
@@ -749,7 +739,8 @@ function RepositoryWorkspace({
         isError: true,
       });
     } finally {
-      setIsAsking(false);
+      if (chatController.current === controller) chatController.current = null;
+      if (!controller.signal.aborted) setIsAsking(false);
 
       window.setTimeout(() => {
         textareaRef.current?.focus();
@@ -768,8 +759,8 @@ function RepositoryWorkspace({
 
   /* ---------------- NEW CHAT ---------------- */
 
-  const handleNewChat = () => {
-    if (isAsking) return;
+  const handleNewChat = async () => {
+    if (isAsking || busy || !historyReady || chatController.current) return;
 
     const shouldClear = window.confirm(
       "Start a new chat? Your current chat history for this repository will be cleared.",
@@ -777,10 +768,18 @@ function RepositoryWorkspace({
 
     if (!shouldClear) return;
 
-    removeChatHistory(repositoryName);
-
-    setQuestion("");
-    setError("");
+    const controller = new AbortController();
+    chatController.current = controller;
+    setIsClearing(true);
+    try {
+      await clearChatHistory(repositoryName, controller.signal);
+      if (!controller.signal.aborted) { setMessages([]); setQuestion(""); setError(""); }
+    } catch (err) {
+      if (!controller.signal.aborted) setHistoryError(err.message || "Could not clear chat history.");
+    } finally {
+      if (chatController.current === controller) chatController.current = null;
+      if (!controller.signal.aborted) setIsClearing(false);
+    }
 
     window.setTimeout(() => {
       textareaRef.current?.focus();
@@ -794,20 +793,13 @@ function RepositoryWorkspace({
 
     if (!projectName) return;
 
-    const shouldRemove = window.confirm(
-      `Remove "${projectName}" from your projects?`,
-    );
-
-    if (!shouldRemove) return;
-
-    removeChatHistory(projectName);
     onRemoveProject?.(projectName);
   };
 
   /* ---------------- RENDER ---------------- */
 
   return (
-    <div className="workspace">
+    <div className={`workspace rm-workspace ${sidebarOpen ? "" : "rm-sidebar-closed"}`}>
       <header className="workspace-header">
         <div className="workspace-brand">
           <div className="workspace-brand-mark">
@@ -822,16 +814,18 @@ function RepositoryWorkspace({
 
         <div className="workspace-repository">
           <span className="repository-status-dot" />
-          <span className="repository-name">{repositoryName}</span>
+          <span className="repository-name">{displayName}</span>
           <span className="indexed-badge">Indexed</span>
         </div>
 
         <div className="workspace-actions">
+          <button type="button" className="header-action-button" aria-expanded={sidebarOpen} aria-controls="rm-repository-sidebar" onClick={() => setSidebarOpen(value => !value)}>{sidebarOpen ? "Hide explorer" : "Show explorer"}</button>
+          <button type="button" className="header-action-button" onClick={onLogout}>Sign out</button>
           <button
             type="button"
             className="header-action-button"
             onClick={handleNewChat}
-            disabled={isAsking || activeView !== "chat"}
+            disabled={isAsking || busy || !historyReady || activeView !== "chat"}
           >
             + New Chat
           </button>
@@ -840,15 +834,16 @@ function RepositoryWorkspace({
             type="button"
             className="header-action-button primary-header-action"
             onClick={onNewProject}
-            disabled={isAsking}
+            disabled={isAsking || busy || isClearing}
           >
             + New Project
           </button>
         </div>
       </header>
 
+      {projectError && <div className="error-message" role="alert">{projectError}</div>}
       <div className="workspace-body">
-        <aside className="repository-sidebar">
+        <aside className="repository-sidebar" id="rm-repository-sidebar" hidden={!sidebarOpen}>
           <div className="projects-section">
             <div className="projects-heading">
               <span>Your Projects</span>
@@ -857,7 +852,7 @@ function RepositoryWorkspace({
                 type="button"
                 className="sidebar-new-project-button"
                 onClick={onNewProject}
-                disabled={isAsking}
+                disabled={isAsking || busy || isClearing}
               >
                 <span className="new-project-plus">+</span>
                 <span>New</span>
@@ -869,7 +864,7 @@ function RepositoryWorkspace({
                 <div className="no-projects">No projects yet</div>
               ) : (
                 projects.map((project) => {
-                  const projectName = project?.repository_name;
+                  const projectName = project?.repository_id;
                   const isActive = projectName === repositoryName;
 
                   if (!projectName) return null;
@@ -885,10 +880,10 @@ function RepositoryWorkspace({
                         type="button"
                         className="project-select-button"
                         onClick={() => onSelectProject?.(project)}
-                        disabled={isAsking}
+                        disabled={isAsking || busy || isClearing}
                       >
                         <span className="project-icon">◇</span>
-                        <span className="project-name">{projectName}</span>
+                        <span className="project-name">{project.display_name}</span>
                       </button>
 
                       <button
@@ -897,8 +892,8 @@ function RepositoryWorkspace({
                         onClick={(event) =>
                           handleRemoveProject(projectName, event)
                         }
-                        disabled={isAsking}
-                        aria-label={`Remove ${projectName}`}
+                        disabled={isAsking || busy || isClearing}
+                        aria-label={`Delete ${project.display_name}`}
                         title="Remove project"
                       >
                         ×
@@ -918,6 +913,7 @@ function RepositoryWorkspace({
             </span>
           </div>
 
+          <input className="rm-file-search" aria-label="Filter source files" placeholder="Filter files…" value={fileSearch} onChange={event => setFileSearch(event.target.value)} />
           <div
             className="repository-tree"
             style={{
@@ -933,8 +929,8 @@ function RepositoryWorkspace({
               <span>Source files</span>
             </div>
 
-            {displayFiles.length > 0 ? (
-              displayFiles.map((file, index) => (
+            {displayFiles.some(file => getFilePath(file).toLowerCase().includes(fileSearch.toLowerCase())) ? (
+              displayFiles.filter(file => getFilePath(file).toLowerCase().includes(fileSearch.toLowerCase())).map((file, index) => (
                 <div
                   className="tree-item tree-file"
                   key={`${getFilePath(file)}-${index}`}
@@ -995,6 +991,8 @@ function RepositoryWorkspace({
             <CodeIssues key={repositoryName} repositoryName={repositoryName} />
           ) : (
             <>
+              {historyLoading && <p role="status">Loading saved conversation…</p>}
+              {historyError && <div role="alert" className="chat-error">{historyError} <button type="button" onClick={() => { setHistoryLoading(true); setHistoryError(""); setHistoryRetry(value => value + 1); }}>Retry history</button></div>}
               {messages.length === 0 ? (
                 <div className="workspace-welcome">
                   <div className="assistant-mark">
@@ -1014,7 +1012,7 @@ function RepositoryWorkspace({
                         type="button"
                         key={suggestion}
                         onClick={() => handleAskQuestion(suggestion)}
-                        disabled={isAsking}
+                        disabled={isAsking || busy || !historyReady}
                       >
                         {suggestion}
                       </button>
@@ -1131,7 +1129,7 @@ function RepositoryWorkspace({
                                       onClick={() =>
                                         handleAskQuestion(suggestion)
                                       }
-                                      disabled={isAsking}
+                                      disabled={isAsking || busy || !historyReady}
                                     >
                                       {suggestion}
                                     </button>
@@ -1179,15 +1177,17 @@ function RepositoryWorkspace({
                     onChange={(event) => setQuestion(event.target.value)}
                     onKeyDown={handleKeyDown}
                     placeholder="Ask a question about your code..."
+                    aria-label="Question about your repository"
+                    maxLength={2000}
                     rows={1}
-                    disabled={isAsking}
+                    disabled={isAsking || busy || !historyReady}
                   />
 
                   <button
                     className="send-button"
                     type="button"
                     onClick={() => handleAskQuestion()}
-                    disabled={!question.trim() || isAsking}
+                    disabled={!question.trim() || isAsking || busy || !historyReady}
                     aria-label="Send question"
                   >
                     {isAsking ? "…" : "↑"}
@@ -1196,7 +1196,7 @@ function RepositoryWorkspace({
 
                 <div className="workspace-input-hint">
                   <span>Enter to send</span>
-                  <span>Shift + Enter for a new line</span>
+                  <span>{question.length}/2000 · Shift + Enter for a new line</span>
                 </div>
 
                 {error && <div className="chat-error">{error}</div>}

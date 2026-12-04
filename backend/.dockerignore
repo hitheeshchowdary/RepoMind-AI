@@ -1,0 +1,16 @@
+.env
+.env.*
+.venv/
+venv/
+__pycache__/
+**/__pycache__/
+*.pyc
+.git/
+data/
+uploads/
+chroma_db/
+evaluation/
+tests/
+*.sqlite3
+*.zip
+*.log

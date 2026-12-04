@@ -1,6 +1,6 @@
-
 """Persistent repository ownership and lifecycle management."""
 
+import json
 import re
 import sqlite3
 import time
@@ -128,6 +128,14 @@ class RepositoryOwnershipService:
                     updated_at INTEGER NOT NULL
                 );
 
+                CREATE TABLE IF NOT EXISTS repository_chat_turns (
+                    turn_id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    repository_id TEXT NOT NULL REFERENCES repository_ownership(repository_id) ON DELETE CASCADE,
+                    question TEXT NOT NULL,
+                    response_json TEXT NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS idx_chat_repo_turn
+                    ON repository_chat_turns(repository_id, turn_id);
                 CREATE INDEX IF NOT EXISTS
                     idx_repository_ownership_owner
                 ON repository_ownership(
@@ -415,3 +423,43 @@ class RepositoryOwnershipService:
             ))
 
             return result.rowcount == 1
+
+    MAX_CHAT_TURNS = 50
+    MAX_CHAT_RESPONSE_BYTES = 128 * 1024
+
+    def _require_chat_owner(self, connection, owner_id, repository_id):
+        row = connection.execute("""
+            SELECT 1 FROM repository_ownership r JOIN users u ON u.user_id = r.owner_id
+            WHERE r.repository_id = ? AND r.owner_id = ? AND r.status = 'ready' AND u.is_active = 1
+        """, (repository_id, owner_id)).fetchone()
+        if row is None:
+            raise LookupError("Repository not found.")
+
+    def save_chat_turn(self, owner_id, repository_id, question, response):
+        payload = json.dumps(response, ensure_ascii=False, allow_nan=False)
+        if len(payload.encode("utf-8")) > self.MAX_CHAT_RESPONSE_BYTES:
+            raise ValueError("Chat response exceeds storage limit.")
+        if not isinstance(question, str) or not 1 <= len(question) <= 2000:
+            raise ValueError("Invalid chat question.")
+        with self._connect() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            self._require_chat_owner(connection, owner_id, repository_id)
+            connection.execute("INSERT INTO repository_chat_turns(repository_id, question, response_json) VALUES (?, ?, ?)", (repository_id, question, payload))
+            connection.execute("""
+                DELETE FROM repository_chat_turns WHERE repository_id = ? AND turn_id NOT IN (
+                    SELECT turn_id FROM repository_chat_turns WHERE repository_id = ? ORDER BY turn_id DESC LIMIT ?
+                )
+            """, (repository_id, repository_id, self.MAX_CHAT_TURNS))
+
+    def get_chat_history(self, owner_id, repository_id):
+        with self._connect() as connection:
+            connection.execute("BEGIN")
+            self._require_chat_owner(connection, owner_id, repository_id)
+            rows = connection.execute("SELECT turn_id, question, response_json FROM repository_chat_turns WHERE repository_id = ? ORDER BY turn_id", (repository_id,)).fetchall()
+            return [{"turn_id": row["turn_id"], "question": row["question"], **json.loads(row["response_json"])} for row in rows]
+
+    def clear_chat_history(self, owner_id, repository_id):
+        with self._connect() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            self._require_chat_owner(connection, owner_id, repository_id)
+            connection.execute("DELETE FROM repository_chat_turns WHERE repository_id = ?", (repository_id,))

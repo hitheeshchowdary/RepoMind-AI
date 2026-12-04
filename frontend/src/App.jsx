@@ -1,1279 +1,364 @@
-import { useRef, useState } from 'react'
-
+import { useEffect, useRef, useState } from 'react'
 import './App.css'
-
+import './Product.css'
+import ProductIcon from './components/ProductIcon'
+import LandingPage from './components/LandingPage'
+import AuthPage from './components/AuthPage'
 import RepositoryWorkspace from './components/RepositoryWorkspace'
-
-
-const API_BASE_URL =
-  import.meta.env.VITE_API_BASE_URL || 'http://localhost:8000'
-
-
-
-const PROJECTS_STORAGE_KEY = 'RepoMind_projects'
-
-const ACTIVE_PROJECT_KEY = 'RepoMind_active_project'
-
-
-
-function App() {
-
-  const fileInputRef = useRef(null)
-
-  const [selectedFile, setSelectedFile] = useState(null)
-  const [isDragging, setIsDragging] = useState(false)
-
-
-
-  const [isUploading, setIsUploading] = useState(false)
-
-  const [isGithubImporting, setIsGithubImporting] = useState(false)
-
-  const [githubUrl, setGithubUrl] = useState('')
-
-  const [error, setError] = useState('')
-
-
-
-  /*
-
-   * Load all saved projects.
-
-   */
-
-  const [projects, setProjects] = useState(() => {
-
-    try {
-
-      const savedProjects = localStorage.getItem(PROJECTS_STORAGE_KEY)
-
-
-
-      if (!savedProjects) {
-
-        return []
-
-      }
-
-
-
-      const parsedProjects = JSON.parse(savedProjects)
-
-
-
-      if (!Array.isArray(parsedProjects)) {
-
-        return []
-
-      }
-
-
-
-      /*
-
-       * Remove any old duplicates that may already exist in localStorage.
-
-       */
-
-      const uniqueProjects = []
-
-
-
-      parsedProjects.forEach((project) => {
-
-        if (!project?.repository_name) {
-
-          return
-
-        }
-
-
-
-        const existingIndex = uniqueProjects.findIndex(
-
-          (existingProject) =>
-
-            existingProject.repository_name === project.repository_name,
-
-        )
-
-
-
-        if (existingIndex === -1) {
-
-          uniqueProjects.push(project)
-
-        } else {
-
-          /*
-
-           * Keep the latest version.
-
-           */
-
-          uniqueProjects[existingIndex] = project
-
-        }
-
-      })
-
-
-
-      return uniqueProjects
-
-    } catch (storageError) {
-
-      console.error('Unable to load projects:', storageError)
-
-      return []
-
-    }
-
-  })
-
-
-
-  /*
-
-   * Load the currently active project.
-
-   */
-
-  const [activeProject, setActiveProject] = useState(() => {
-
-    try {
-
-      const savedActiveProject = localStorage.getItem(ACTIVE_PROJECT_KEY)
-
-
-
-      return savedActiveProject ? JSON.parse(savedActiveProject) : null
-
-    } catch (storageError) {
-
-      console.error('Unable to load active project:', storageError)
-
-      return null
-
-    }
-
-  })
-
-
-
-  /*
-
-   * Save projects whenever the list changes.
-
-   */
-
-  const saveProjects = (updatedProjects) => {
-
-    setProjects(updatedProjects)
-
-
-
-    try {
-
-      localStorage.setItem(
-
-        PROJECTS_STORAGE_KEY,
-
-        JSON.stringify(updatedProjects),
-
-      )
-
-    } catch (storageError) {
-
-      console.error('Unable to save projects:', storageError)
-
-    }
-
+import { readWorkspaceRoute, workspacePath, clearWorkspaceLocation } from './services/workspaceNavigation'
+import { invalidateApiSession } from './services/apiClient'
+import { getCurrentUser, logoutUser } from './services/authService'
+import {
+  getProjects, getProject, deleteProject,
+  uploadRepository as uploadZip, importGithubRepository as importGithub,
+} from './services/projectService'
+
+const SESSION_SIGNAL = 'RepoMind_session_changed_v3'
+
+function signalSessionChange() {
+  try {
+    localStorage.setItem(SESSION_SIGNAL, crypto.randomUUID())
+  } catch {
+    // Storage can be unavailable; the current tab remains functional.
   }
-
-
-
-  /*
-
-   * Save the active project.
-
-   */
-
-  const setCurrentProject = (project) => {
-
-    setActiveProject(project)
-
-
-
-    try {
-
-      if (project) {
-
-        localStorage.setItem(ACTIVE_PROJECT_KEY, JSON.stringify(project))
-
-      } else {
-
-        localStorage.removeItem(ACTIVE_PROJECT_KEY)
-
-      }
-
-    } catch (storageError) {
-
-      console.error('Unable to save active project:', storageError)
-
-    }
-
-  }
-
-
-
-  const handleFileSelect = (file) => {
-
-    setError('')
-
-
-
-    if (!file) {
-
-      return
-
-    }
-
-
-
-    if (!file.name.toLowerCase().endsWith('.zip')) {
-
-      setSelectedFile(null)
-
-      setError('Please select a ZIP file containing your repository.')
-
-      return
-
-    }
-
-
-
-    setSelectedFile(file)
-
-  }
-
-
-
-  const handleInputChange = (event) => {
-
-    const file = event.target.files?.[0]
-
-    handleFileSelect(file)
-
-  }
-
-
-
-  const handleDrop = (event) => {
-
-    event.preventDefault()
-
-    setIsDragging(false)
-
-
-
-    const file = event.dataTransfer.files?.[0]
-
-    handleFileSelect(file)
-
-  }
-
-
-
-  const handleDragOver = (event) => {
-
-    event.preventDefault()
-
-    setIsDragging(true)
-
-  }
-
-
-
-  const handleDragLeave = (event) => {
-
-    event.preventDefault()
-
-    setIsDragging(false)
-
-  }
-
-
-
-  const openFilePicker = () => {
-
-    fileInputRef.current?.click()
-
-  }
-
-
-
-  const resetUpload = () => {
-
-    setSelectedFile(null)
-
-    setError('')
-
-
-
-    if (fileInputRef.current) {
-
-      fileInputRef.current.value = ''
-
-    }
-
-  }
-
-
-
-  /*
-
-   * Upload repository.
-
-   */
-
-  const uploadRepository = async () => {
-
-    if (!selectedFile || isUploading) {
-
-      return
-
-    }
-
-
-
-    setIsUploading(true)
-
-    setError('')
-
-
-
-    try {
-
-      const formData = new FormData()
-
-      formData.append('file', selectedFile)
-
-
-
-      const response = await fetch(`${API_BASE_URL}/repository/upload`, {
-
-        method: 'POST',
-
-        body: formData,
-
-      })
-
-
-
-      const data = await response.json()
-
-
-
-      if (!response.ok) {
-
-        throw new Error(
-
-          data?.detail || 'Repository upload failed. Please try again.',
-
-        )
-
-      }
-
-
-
-      /*
-
-       * IMPORTANT:
-
-       *
-
-       * Instead of simply adding the repository,
-
-       * check whether it already exists.
-
-       *
-
-       * If it exists, replace it.
-
-       * This prevents duplicates.
-
-       */
-
-      const existingProjectIndex = projects.findIndex(
-
-        (project) => project.repository_name === data.repository_name,
-
-      )
-
-
-
-      let updatedProjects
-
-
-
-      if (existingProjectIndex !== -1) {
-
-        updatedProjects = projects.map((project) =>
-
-          project.repository_name === data.repository_name ? data : project,
-
-        )
-
-      } else {
-
-        updatedProjects = [data, ...projects]
-
-      }
-
-
-
-      saveProjects(updatedProjects)
-
-
-
-      /*
-
-       * Open the uploaded project.
-
-       */
-
-      setCurrentProject(data)
-
-      setSelectedFile(null)
-
-
-
-      if (fileInputRef.current) {
-
-        fileInputRef.current.value = ''
-
-      }
-
-    } catch (uploadError) {
-
-      console.error('Repository upload error:', uploadError)
-
-
-
-      setError(
-
-        uploadError.message || 'Unable to connect to the RepoMind AI backend.',
-
-      )
-
-    } finally {
-
-      setIsUploading(false)
-
-    }
-
-  }
-
-
-
-  /*
-
-   * Opens the upload page but DOES NOT delete existing projects.
-
-   */
-
-  /*
-   * Import a public GitHub repository.
-   */
-  const importGithubRepository = async () => {
-    const repositoryUrl = githubUrl.trim()
-
-    if (!repositoryUrl || isGithubImporting) {
-      return
-    }
-
-    setIsGithubImporting(true)
-    setError('')
-
-    try {
-      const response = await fetch(`${API_BASE_URL}/repository/github`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          repository_url: repositoryUrl,
-        }),
-      })
-
-      const data = await response.json()
-
-      if (!response.ok) {
-        throw new Error(
-          data?.detail ||
-            'GitHub repository import failed. Please try again.',
-        )
-      }
-
-      const existingProjectIndex = projects.findIndex(
-        (project) => project.repository_name === data.repository_name,
-      )
-
-      let updatedProjects
-
-      if (existingProjectIndex !== -1) {
-        updatedProjects = projects.map((project) =>
-          project.repository_name === data.repository_name ? data : project,
-        )
-      } else {
-        updatedProjects = [data, ...projects]
-      }
-
-      saveProjects(updatedProjects)
-      setCurrentProject(data)
-      setGithubUrl('')
-    } catch (githubError) {
-      console.error('GitHub repository import error:', githubError)
-
-      setError(
-        githubError.message ||
-          'Unable to connect to the RepoMind AI backend.',
-      )
-    } finally {
-      setIsGithubImporting(false)
-    }
-  }
-
-  const handleNewProject = () => {
-
-    setSelectedFile(null)
-
-    setError('')
-
-    setCurrentProject(null)
-
-
-
-    if (fileInputRef.current) {
-
-      fileInputRef.current.value = ''
-
-    }
-
-  }
-
-
-
-  /*
-
-   * Select a previous project.
-
-   */
-
-  const handleSelectProject = (project) => {
-
-    if (!project) {
-
-      return
-
-    }
-
-
-
-    setError('')
-
-    setSelectedFile(null)
-
-    setCurrentProject(project)
-
-  }
-
-
-
-  /*
-
-   * Remove a project completely.
-
-   */
-
-  const handleRemoveProject = (repositoryName) => {
-
-    const shouldRemove = window.confirm(
-
-      `Remove "${repositoryName}" from your project history?`,
-
-    )
-
-
-
-    if (!shouldRemove) {
-
-      return
-
-    }
-
-
-
-    const updatedProjects = projects.filter(
-
-      (project) => project.repository_name !== repositoryName,
-
-    )
-
-
-
-    saveProjects(updatedProjects)
-
-
-
-    if (activeProject?.repository_name === repositoryName) {
-
-      setCurrentProject(null)
-
-    }
-
-  }
-
-
-
-  /*
-
-   * If there is an active project, show the workspace.
-
-   */
-
-  if (activeProject) {
-
-    return (
-
-      <RepositoryWorkspace
-
-        repository={activeProject}
-
-        projects={projects}
-
-        onSelectProject={handleSelectProject}
-
-        onNewProject={handleNewProject}
-
-        onRemoveProject={handleRemoveProject}
-
-      />
-
-    )
-
-  }
-
-
-
-  /*
-
-   * Upload page.
-
-   */
-
-  return (
-
-    <div className="app-shell">
-
-      <header className="navbar">
-
-        <div className="brand">
-
-          <div className="brand-mark">
-
-            <span>&lt;/&gt;</span>
-
-          </div>
-
-
-
-          <span className="brand-name">RepoMind</span>
-
-          <span className="brand-ai">AI</span>
-
-        </div>
-
-
-
-        <nav className="nav-links">
-
-          <a href="#how-it-works">How it works</a>
-
-          <a href="#github">GitHub</a>
-
-        </nav>
-
-      </header>
-
-
-
-      <main className="hero-section">
-
-        <div className="hero-content">
-
-          <div className="status-badge">
-
-            <span className="status-dot" />
-
-            AI-powered repository assistant
-
-          </div>
-
-
-
-          <h1>
-
-            Understand your <span className="gradient-text">codebase</span> with
-
-            AI.
-
-          </h1>
-
-
-
-          <p className="hero-description">
-
-            Upload your repository and ask questions about your code. RepoMind
-
-            AI understands your project, finds relevant files, and gives you
-
-            clear, context-aware answers.
-
-          </p>
-
-
-
-          <div
-
-            className={`upload-card ${
-
-              isDragging ? 'upload-card-dragging' : ''
-
-            }`}
-
-            onDrop={handleDrop}
-
-            onDragOver={handleDragOver}
-
-            onDragLeave={handleDragLeave}
-
-          >
-
-            <div className="upload-icon">
-
-              <svg
-
-                viewBox="0 0 24 24"
-
-                fill="none"
-
-                stroke="currentColor"
-
-                strokeWidth="1.7"
-
-                aria-hidden="true"
-
-              >
-
-                <path
-
-                  d="M12 16V4m0 0L7.5 8.5M12 4l4.5 4.5"
-
-                  strokeLinecap="round"
-
-                  strokeLinejoin="round"
-
-                />
-
-                <path
-
-                  d="M5 14v4.5A1.5 1.5 0 0 0 6.5 20h11a1.5 1.5 0 0 0 1.5-1.5V14"
-
-                  strokeLinecap="round"
-
-                />
-
-              </svg>
-
-            </div>
-
-
-
-            <h2>
-
-              {isDragging
-
-                ? 'Drop your repository here'
-
-                : 'Upload your repository'}
-
-            </h2>
-
-
-
-            <p>
-
-              Drag and drop a <strong>.zip</strong> file here
-
-              <br />
-
-              or browse your computer
-
-            </p>
-
-
-
-            <input
-
-              ref={fileInputRef}
-
-              type="file"
-
-              accept=".zip,application/zip"
-
-              onChange={handleInputChange}
-
-              hidden
-
-            />
-
-
-
-            {selectedFile && (
-
-              <div className="selected-file">
-
-                <div className="file-info">
-
-                  <span className="file-icon">ZIP</span>
-
-
-
-                  <div className="file-details">
-
-                    <span className="file-name">{selectedFile.name}</span>
-
-                    <span className="file-size">
-
-                      {(selectedFile.size / (1024 * 1024)).toFixed(2)} MB
-
-                    </span>
-
-                  </div>
-
-                </div>
-
-
-
-                <button
-
-                  className="remove-file-button"
-
-                  type="button"
-
-                  onClick={resetUpload}
-
-                  disabled={isUploading}
-
-                >
-
-                  ×
-
-                </button>
-
-              </div>
-
-            )}
-
-
-
-            {!selectedFile ? (
-
-              <button
-
-                className="browse-button"
-
-                type="button"
-
-                onClick={openFilePicker}
-
-              >
-
-                Browse files
-
-              </button>
-
-            ) : (
-
-              <button
-
-                className="browse-button upload-button"
-
-                type="button"
-
-                onClick={uploadRepository}
-
-                disabled={isUploading}
-
-              >
-
-                {isUploading ? (
-
-                  <>
-
-                    <span className="spinner" />
-
-                    Indexing repository...
-
-                  </>
-
-                ) : (
-
-                  'Upload repository'
-
-                )}
-
-              </button>
-
-            )}
-
-
-
-            {error ? (
-
-              <div className="error-message">
-
-                <span>!</span> {error}
-
-              </div>
-
-            ) : (
-
-              <span className="upload-hint">
-
-                ZIP files containing your source code
-
-              </span>
-
-            )}
-
-          </div>
-
-        </div>
-
-
-          <div
-            className="github-import-card"
-            style={{
-              width: '100%',
-              maxWidth: '560px',
-              marginTop: '20px',
-              padding: '22px',
-              border: '1px solid #1d212c',
-              borderRadius: '14px',
-              background: '#0d1018',
-              boxSizing: 'border-box',
-            }}
-          >
-            <div
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                gap: '10px',
-                marginBottom: '8px',
-              }}
-            >
-              <span style={{ fontSize: '18px' }}>↗</span>
-              <strong style={{ color: '#edf0f7', fontSize: '15px' }}>
-                Import from GitHub
-              </strong>
-            </div>
-
-            <p
-              style={{
-                margin: '0 0 14px',
-                color: '#8f96a8',
-                fontSize: '13px',
-                lineHeight: 1.5,
-              }}
-            >
-              Paste a public GitHub repository URL to analyze it directly.
-            </p>
-
-            <div
-              style={{
-                display: 'flex',
-                gap: '10px',
-                width: '100%',
-              }}
-            >
-              <input
-                type="url"
-                value={githubUrl}
-                onChange={(event) => {
-                  setGithubUrl(event.target.value)
-                  setError('')
-                }}
-                onKeyDown={(event) => {
-                  if (event.key === 'Enter') {
-                    importGithubRepository()
-                  }
-                }}
-                placeholder="https://github.com/username/repository"
-                disabled={isGithubImporting}
-                style={{
-                  flex: 1,
-                  minWidth: 0,
-                  padding: '12px 14px',
-                  border: '1px solid #2a3040',
-                  borderRadius: '9px',
-                  background: '#080a10',
-                  color: '#edf0f7',
-                  outline: 'none',
-                  fontSize: '13px',
-                  boxSizing: 'border-box',
-                }}
-              />
-
-              <button
-                type="button"
-                onClick={importGithubRepository}
-                disabled={!githubUrl.trim() || isGithubImporting}
-                style={{
-                  flexShrink: 0,
-                  padding: '12px 16px',
-                  border: '1px solid #6343ba',
-                  borderRadius: '9px',
-                  background:
-                    !githubUrl.trim() || isGithubImporting
-                      ? '#211a32'
-                      : '#2a1e47',
-                  color: '#e5dcff',
-                  cursor:
-                    !githubUrl.trim() || isGithubImporting
-                      ? 'not-allowed'
-                      : 'pointer',
-                  fontSize: '13px',
-                  fontWeight: 600,
-                }}
-              >
-                {isGithubImporting ? 'Importing...' : 'Import'}
-              </button>
-            </div>
-          </div>
-
-      </main>
-
-
-
-      <section className="how-it-works" id="how-it-works">
-
-        <div className="how-it-works-content">
-
-          <div className="section-badge">How it works</div>
-
-
-
-          <h2>
-
-            From repository to
-
-            <span className="gradient-text"> AI-powered answers.</span>
-
-          </h2>
-
-
-
-          <p className="section-description">
-
-            RepoMind AI analyzes your repository, finds the most relevant code,
-
-            and uses it to answer your questions with repository-aware context.
-
-          </p>
-
-
-
-          <div className="workflow-grid">
-
-            <div className="workflow-card">
-
-              <div className="workflow-number">01</div>
-
-              <h3>Upload Repository</h3>
-
-              <p>
-
-                Upload your project as a ZIP file and RepoMind AI prepares it
-
-                for analysis.
-
-              </p>
-
-            </div>
-
-
-
-            <div className="workflow-card">
-
-              <div className="workflow-number">02</div>
-
-              <h3>Analyze Code</h3>
-
-              <p>
-
-                The system scans files, analyzes project structure, and
-
-                extracts useful code information.
-
-              </p>
-
-            </div>
-
-
-
-            <div className="workflow-card">
-
-              <div className="workflow-number">03</div>
-
-              <h3>Build Knowledge</h3>
-
-              <p>
-
-                Code is divided into searchable chunks and converted into
-
-                semantic embeddings stored in ChromaDB.
-
-              </p>
-
-            </div>
-
-
-
-            <div className="workflow-card">
-
-              <div className="workflow-number">04</div>
-
-              <h3>Ask Questions</h3>
-
-              <p>
-
-                Ask natural-language questions about your repository,
-
-                architecture, files, and implementation.
-
-              </p>
-
-            </div>
-
-
-
-            <div className="workflow-card">
-
-              <div className="workflow-number">05</div>
-
-              <h3>Retrieve Evidence</h3>
-
-              <p>
-
-                RepoMind AI searches the repository and retrieves the most
-
-                relevant code for your question.
-
-              </p>
-
-            </div>
-
-
-
-            <div className="workflow-card">
-
-              <div className="workflow-number">06</div>
-
-              <h3>Get AI Answers</h3>
-
-              <p>
-
-                The retrieved repository context is provided to the local LLM
-
-                to generate a relevant answer.
-
-              </p>
-
-            </div>
-
-          </div>
-
-        </div>
-
-      </section>
-
-
-
-      <section className="github-section" id="github">
-
-        <div className="github-content">
-
-          <div className="section-badge">Open Source</div>
-
-
-
-          <h2>
-
-            Explore <span className="gradient-text">RepoMind AI.</span>
-
-          </h2>
-
-
-
-          <p className="section-description">
-
-            View the source code and explore the implementation of RepoMind AI
-
-            on GitHub.
-
-          </p>
-
-
-
-          <a
-
-            className="github-button"
-
-            href="https://github.com/hitheeshchowdary/RepoMind-AI"
-
-            target="_blank"
-
-            rel="noopener noreferrer"
-
-          >
-
-            View on GitHub
-
-          </a>
-
-        </div>
-
-      </section>
-
-
-
-      <footer className="footer">
-
-        <span>RepoMind AI</span>
-
-        <span>Understand. Explore. Build.</span>
-
-      </footer>
-
-    </div>
-
-  )
-
 }
 
+function clearLegacyStorage() {
+  try {
+    for (const key of ['RepoMind_projects', 'RepoMind_active_project', 'RepoMind_repository_chat_histories_v2']) {
+      localStorage.removeItem(key)
+    }
+  } catch {
+    // Legacy data is never read even if storage removal fails.
+  }
+}
 
+function App() {
+  const [session, setSession] = useState({ status: 'checking', user: null, error: '' })
+  const [revision, setRevision] = useState(0)
+  const logoutPending = useRef(false)
+  const [authOpen, setAuthOpen] = useState(false)
+
+  useEffect(() => {
+    clearLegacyStorage()
+    const controller = new AbortController()
+    function expire() {
+      controller.abort()
+      clearWorkspaceLocation()
+      setSession({ status: 'anonymous', user: null, error: '' })
+    }
+    function changed(event) {
+      if (event.key !== SESSION_SIGNAL) return
+      controller.abort()
+      invalidateApiSession()
+      setSession({ status: 'checking', user: null, error: '' })
+      setRevision(value => value + 1)
+    }
+    window.addEventListener('repomind:unauthorized', expire)
+    window.addEventListener('storage', changed)
+    getCurrentUser(controller.signal).then(user => {
+      if (!controller.signal.aborted) {
+        setSession({ status: user?.user_id ? 'authenticated' : 'anonymous', user, error: '' })
+      }
+    }).catch(error => {
+      if (!controller.signal.aborted && error.name !== 'AbortError') {
+        setSession({ status: 'error', user: null, error: error.message })
+      }
+    })
+    return () => {
+      controller.abort()
+      window.removeEventListener('repomind:unauthorized', expire)
+      window.removeEventListener('storage', changed)
+    }
+  }, [revision])
+
+  function authenticated(user) {
+    setAuthOpen(false)
+    invalidateApiSession()
+    signalSessionChange()
+    setSession({ status: 'authenticated', user, error: '' })
+  }
+
+  async function logout() {
+    if (logoutPending.current) return
+    logoutPending.current = true
+    clearWorkspaceLocation()
+    invalidateApiSession()
+    setSession({ status: 'checking', user: null, error: '' })
+    try {
+      await logoutUser()
+      signalSessionChange()
+      setSession({ status: 'anonymous', user: null, error: '' })
+    } catch (error) {
+      if (error.status === 401) {
+        signalSessionChange()
+        setSession({ status: 'anonymous', user: null, error: '' })
+      } else {
+        setSession({ status: 'logout-error', user: null, error: 'Sign out could not be confirmed. ' + error.message })
+      }
+    } finally {
+      logoutPending.current = false
+    }
+  }
+
+  if (session.status === 'authenticated') {
+    return <Dashboard key={session.user.user_id} user={session.user} onLogout={logout} />
+  }
+  if (session.status === 'anonymous') {
+    return authOpen ? <AuthPage key={revision} onAuthenticated={authenticated} onBack={() => setAuthOpen(false)} /> : <LandingPage onStart={() => setAuthOpen(true)} />
+  }
+  return (
+    <main className="rm-auth-page">
+      <section className="rm-auth-card">
+        <h1>RepoMind AI</h1>
+        {session.error ? <>
+          <p role="alert" className="rm-auth-error">{session.error}</p>
+          <button type="button" className="rm-auth-submit" onClick={session.status === 'logout-error' ? logout : () => {
+            setSession({ status: 'checking', user: null, error: '' })
+            setRevision(value => value + 1)
+          }}>{session.status === 'logout-error' ? 'Retry sign out' : 'Retry connection'}</button>
+        </> : <p role="status">Checking your session...</p>}
+      </section>
+    </main>
+  )
+}
+
+function Dashboard({ user, onLogout }) {
+  const fileInputRef = useRef(null)
+  const operation = useRef(null)
+  const [selectedFile, setSelectedFile] = useState(null)
+  const [isDragging, setIsDragging] = useState(false)
+  const [isUploading, setIsUploading] = useState(false)
+  const [isGithubImporting, setIsGithubImporting] = useState(false)
+  const [githubUrl, setGithubUrl] = useState('')
+  const [error, setError] = useState('')
+  const [projectError, setProjectError] = useState('')
+  const [loadingProjects, setLoadingProjects] = useState(true)
+  const [busy, setBusy] = useState(false)
+  const [projects, setProjects] = useState([])
+  const [route, setRoute] = useState(() => readWorkspaceRoute(window.location.pathname))
+  const [activeProject, setCurrentProject] = useState(null)
+  const routeId = route.repositoryId
+  const [historyRevision, setHistoryRevision] = useState(0)
+  const [search, setSearch] = useState('')
+  const visibleProjects = projects.filter(project => String(project.display_name || '').toLowerCase().includes(search.trim().toLowerCase()))
+
+  useEffect(() => {
+    const controller = new AbortController()
+    getProjects(controller.signal).then(items => {
+      if (!controller.signal.aborted) {
+        setProjects(items)
+        setProjectError('')
+      }
+    }).catch(error => {
+      if (!controller.signal.aborted && error.name !== 'AbortError') setProjectError(error.message)
+    }).finally(() => {
+      if (!controller.signal.aborted) setLoadingProjects(false)
+    })
+    return () => controller.abort()
+  }, [historyRevision])
+
+  useEffect(() => () => operation.current?.abort(), [])
+
+  useEffect(() => {
+    function onPopState() {
+      const next = readWorkspaceRoute(window.location.pathname)
+      if (next.invalid) clearWorkspaceLocation()
+      setRoute(next)
+      setCurrentProject(previous => previous?.repository_id === next.repositoryId ? previous : null)
+      setProjectError('')
+    }
+    if (readWorkspaceRoute(window.location.pathname).invalid) clearWorkspaceLocation()
+    window.addEventListener('popstate', onPopState)
+    return () => window.removeEventListener('popstate', onPopState)
+  }, [])
+
+  useEffect(() => {
+    if (!routeId) return
+    const controller = new AbortController()
+    getProject(routeId, controller.signal).then(project => {
+      if (controller.signal.aborted || readWorkspaceRoute(window.location.pathname).repositoryId !== routeId) return
+      if (project?.repository_id !== routeId) throw new Error('Repository unavailable.')
+      setCurrentProject(project)
+      setProjectError('')
+    }).catch(error => {
+      if (controller.signal.aborted || error.name === 'AbortError' || readWorkspaceRoute(window.location.pathname).repositoryId !== routeId) return
+      clearWorkspaceLocation()
+      setRoute(readWorkspaceRoute('/'))
+      setCurrentProject(null)
+      setProjectError(error.message || 'Repository unavailable.')
+      setError(error.message || 'Repository unavailable.')
+    })
+    return () => controller.abort()
+  }, [routeId])
+
+  function navigateWorkspace(repositoryId = null, view = 'chat') {
+    const path = workspacePath(repositoryId, view)
+    if (window.location.pathname !== path) window.history.pushState(null, '', path)
+    const next = readWorkspaceRoute(path)
+    setRoute(next)
+    setCurrentProject(previous => previous?.repository_id === next.repositoryId ? previous : null)
+    setProjectError('')
+  }
+
+  function loadProjects() {
+    setLoadingProjects(true)
+    setHistoryRevision(value => value + 1)
+  }
+
+  async function runOperation(task) {
+    if (operation.current || loadingProjects) return
+    const controller = new AbortController()
+    operation.current = controller
+    setBusy(true)
+    try {
+      await task(controller.signal)
+    } catch (error) {
+      if (!controller.signal.aborted && error.name !== 'AbortError') {
+        setError(error.message)
+        setProjectError(error.message)
+      }
+    } finally {
+      if (operation.current === controller) operation.current = null
+      if (!controller.signal.aborted) setBusy(false)
+    }
+  }
+
+  function handleFileSelect(file) {
+    if (busy || !file) return
+    setError('')
+    if (!file.name.toLowerCase().endsWith('.zip') || file.size > 50 * 1024 * 1024) {
+      setSelectedFile(null)
+      setError('Choose a ZIP file no larger than 50 MiB.')
+      return
+    }
+    setSelectedFile(file)
+  }
+  const handleInputChange = event => handleFileSelect(event.target.files?.[0])
+  const handleDrop = event => {
+    event.preventDefault()
+    setIsDragging(false)
+    handleFileSelect(event.dataTransfer.files?.[0])
+  }
+  const handleDragOver = event => { event.preventDefault(); setIsDragging(true) }
+  const handleDragLeave = event => { event.preventDefault(); setIsDragging(false) }
+  const openFilePicker = () => fileInputRef.current?.click()
+  function resetUpload() {
+    setSelectedFile(null)
+    setError('')
+    if (fileInputRef.current) fileInputRef.current.value = ''
+  }
+  function acceptProject(project) {
+    setProjects(previous => [project, ...previous.filter(item => item.repository_id !== project.repository_id)])
+    navigateWorkspace(project.repository_id)
+  }
+  function uploadRepository() {
+    if (!selectedFile) return
+    return runOperation(async signal => {
+      setIsUploading(true)
+      setError('')
+      try {
+        const project = await uploadZip(selectedFile, signal)
+        if (signal.aborted) return
+        acceptProject(project)
+        resetUpload()
+      } finally {
+        if (!signal.aborted) setIsUploading(false)
+      }
+    })
+  }
+  function importGithubRepository() {
+    if (!githubUrl.trim()) return
+    return runOperation(async signal => {
+      setIsGithubImporting(true)
+      setError('')
+      try {
+        const project = await importGithub(githubUrl, signal)
+        if (signal.aborted) return
+        acceptProject(project)
+        setGithubUrl('')
+      } finally {
+        if (!signal.aborted) setIsGithubImporting(false)
+      }
+    })
+  }
+  function handleNewProject() {
+    resetUpload()
+    navigateWorkspace()
+  }
+  function handleSelectProject(project) {
+    if (busy || loadingProjects) return
+    setError('')
+    navigateWorkspace(project.repository_id)
+  }
+  function handleRemoveProject(repositoryId) {
+    if (operation.current || loadingProjects) return
+    const project = projects.find(item => item.repository_id === repositoryId)
+    if (!project || !window.confirm(`Permanently delete "${project.display_name}" and its indexed data?`)) return
+    return runOperation(async signal => {
+      await deleteProject(repositoryId, signal)
+      if (signal.aborted) return
+      setProjects(previous => previous.filter(item => item.repository_id !== repositoryId))
+      if (readWorkspaceRoute(window.location.pathname).repositoryId === repositoryId) navigateWorkspace()
+      setProjectError('')
+      setError('')
+    })
+  }
+
+  if (routeId && activeProject?.repository_id !== routeId) {
+    return <main className="rm-auth-page"><section className="rm-auth-card">
+      <h1>RepoMind AI</h1><p role="status">Opening repository…</p>
+      <button className="rm-secondary" onClick={() => navigateWorkspace()}>Back to repositories</button>
+    </section></main>
+  }
+
+  if (routeId && activeProject?.repository_id === routeId) {
+    return <RepositoryWorkspace
+      key={activeProject.repository_id}
+      repository={activeProject}
+      activeView={route.view}
+      setActiveView={view => navigateWorkspace(routeId, view)}
+      projects={projects}
+      onSelectProject={handleSelectProject}
+      onNewProject={handleNewProject}
+      onRemoveProject={handleRemoveProject}
+      onLogout={onLogout}
+      busy={busy}
+      projectError={projectError}
+    />
+  }
+
+  return (
+    <div className="rm-dashboard">
+      <header className="rm-topbar">
+        <div className="rm-brand"><span className="rm-logo">&lt;/&gt;</span> RepoMind <b>AI</b></div>
+        <div className="rm-top-actions"><a href="https://github.com/hitheeshchowdary/RepoMind-AI" target="_blank" rel="noreferrer"><ProductIcon name="github" size={16}/> Source code</a><details className="rm-profile"><summary aria-label="Account menu">{user.email?.slice(0, 1).toUpperCase() || 'U'}</summary><div><small>Signed in as</small><p>{user.email}</p><button className="rm-secondary" onClick={onLogout}><ProductIcon name="logout" size={16}/> Sign out</button></div></details></div>
+      </header>
+      <main className="rm-dashboard-main">
+        <div className="rm-page-heading"><div><p className="rm-eyebrow">PERSONAL WORKSPACE</p><h1>Your repositories</h1><p>Import, explore and understand your code.</p></div></div>
+        <section className="rm-import-grid" aria-label="Import a repository">
+          <article className={`rm-panel ${isDragging ? 'rm-dragging' : ''}`} onDrop={handleDrop} onDragOver={handleDragOver} onDragLeave={handleDragLeave}>
+            <span className="rm-feature-icon"><ProductIcon name="upload"/></span><h2>Upload ZIP</h2><p>Analyze a local source archive.</p>
+            <input ref={fileInputRef} type="file" accept=".zip,application/zip" onChange={handleInputChange} hidden />
+            <div className="rm-dropzone" aria-busy={isUploading}>
+            {!selectedFile && <p>Drag and drop a ZIP file</p>}
+            {selectedFile && <div className="rm-selected"><span>{selectedFile.name}</span><button className="rm-secondary" onClick={resetUpload} disabled={busy}>Remove</button></div>}
+            <button className="rm-primary" disabled={busy || loadingProjects} onClick={selectedFile ? uploadRepository : openFilePicker}>{isUploading ? 'Indexing repository…' : selectedFile ? 'Upload repository' : 'Browse files'}</button>
+            <small>ZIP only · Maximum 50 MiB</small></div>
+          </article>
+          <article className="rm-panel"><span className="rm-feature-icon"><ProductIcon name="github"/></span><h2>Import from GitHub</h2><p>Analyze a public GitHub repository directly from its URL.</p>
+            <form className="rm-import-form" onSubmit={event => { event.preventDefault(); importGithubRepository() }}><input type="url" aria-label="Public GitHub repository URL" placeholder="https://github.com/owner/repo" value={githubUrl} onChange={event => { setGithubUrl(event.target.value); setError('') }} disabled={busy || loadingProjects} required /><button className="rm-primary" disabled={!githubUrl.trim() || busy || loadingProjects}>{isGithubImporting ? 'Importing…' : 'Import'}</button></form>
+          </article>
+        </section>
+        {error && <p className="rm-feedback" role="alert">{error}</p>}
+        <section className="rm-projects" aria-label="Your projects"><div className="rm-section-heading"><div className="rm-project-title"><h2>Your projects</h2><span className="rm-count">{loadingProjects ? 'Loading…' : `${projects.length} ${projects.length === 1 ? 'repository' : 'repositories'}`}</span></div>{projects.length > 0 && <input aria-label="Search projects" placeholder="Search repositories…" value={search} onChange={event => setSearch(event.target.value)} />}</div>
+          {loadingProjects ? <p role="status" className="rm-empty">Loading your repositories…</p> : projectError ? <div className="rm-feedback" role="alert">{projectError} <button className="rm-secondary" onClick={loadProjects} disabled={busy}>Retry</button></div> : null}
+          {!loadingProjects && !projectError && visibleProjects.length === 0 && <div className="rm-empty"><span className="rm-feature-icon"><ProductIcon name="folder"/></span><h3>{projects.length ? 'No matching repositories' : 'Start with your first repository'}</h3><p>{projects.length ? 'Try a different search.' : 'Upload a ZIP or import a public GitHub repository above.'}</p>{!projects.length && <button className="rm-secondary" onClick={openFilePicker} disabled={busy || loadingProjects}>Choose a ZIP file</button>}</div>}
+          <div className="rm-project-grid">{visibleProjects.map(project => <article className="rm-project-tile" key={project.repository_id}><button className="rm-project-open" disabled={busy || loadingProjects} onClick={() => handleSelectProject(project)}><span className="rm-feature-icon"><ProductIcon name={project.source_type === 'github' ? 'github' : 'folder'}/></span><span><strong>{project.display_name}</strong><small>{project.source_type === 'github' ? 'GitHub repository' : project.source_type === 'zip' ? 'ZIP repository' : 'Repository'} · Ready</small></span><span aria-hidden="true">→</span></button><button className="rm-delete" disabled={busy || loadingProjects} onClick={() => handleRemoveProject(project.repository_id)} aria-label={`Delete ${project.display_name}`}>Delete</button></article>)}</div>
+        </section>
+      </main><footer className="rm-product-footer">RepoMind AI <span>Repository intelligence · Evidence-grounded answers</span></footer>
+    </div>
+  )
+}
 
 export default App
