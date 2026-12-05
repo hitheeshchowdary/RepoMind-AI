@@ -23,6 +23,14 @@ services:
       HF_HOME: /models/huggingface
       TOKENIZERS_PARALLELISM: "false"
 
+      RERANK_ENABLED: "true"
+      ADAPTIVE_RETRIEVAL_ENABLED: "true"
+      NORMALIZED_VERIFIER_ENABLED: "true"
+      HIERARCHICAL_RETRIEVAL_ENABLED: "true"
+      GROUNDED_EVIDENCE_ENABLED: "true"
+      RELEVANCE_FIRST_ENABLED: "false"
+      SHARED_RECOVERY_ENABLED: "false"
+
       OMP_NUM_THREADS: "4"
       MKL_NUM_THREADS: "4"
 
