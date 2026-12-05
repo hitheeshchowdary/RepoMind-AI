@@ -1,6 +1,8 @@
 from langgraph.graph import StateGraph, START, END
 
 from app.agents.state import AgentState
+from app.services.retrieval_pipeline import RetrievalPipeline
+from app.services.exact_search_service import ExactSearchService
 from app.agents.router import AgentRouter
 from app.agents.rag_node import fast_rag_node
 from app.agents.code_agent import code_search_node
@@ -45,6 +47,9 @@ def choose_after_verification(state: AgentState) -> str:
         "retry_count",
         0,
     )
+
+    if RetrievalPipeline.shared_recovery_enabled() and not any(ExactSearchService.extract_targets(state["question"]).values()):
+        return "answer"
 
     if (
         verification_status == "insufficient"

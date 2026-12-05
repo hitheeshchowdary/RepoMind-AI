@@ -1,4 +1,5 @@
 from app.agents.state import AgentState
+from app.services.hierarchical_evidence import HierarchicalEvidence
 
 
 class QueryPlanner:
@@ -30,6 +31,10 @@ class QueryPlanner:
             retry_count += 1
 
         queries = []
+        if HierarchicalEvidence.enabled():
+            generic = HierarchicalEvidence.queries(question)
+            if generic:
+                return {**state, "search_queries": generic, "retry_count": retry_count}
 
         # =================================================
         # RETRY STRATEGY

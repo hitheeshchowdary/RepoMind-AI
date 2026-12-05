@@ -1,5 +1,6 @@
 from app.services.evidence_quality_service import EvidenceQualityService
 import re
+from app.services.hierarchical_evidence import HierarchicalEvidence
 
 from app.services.exact_search_service import ExactSearchService
 
@@ -117,6 +118,10 @@ class QueryExpansionService:
             return [question]
 
         queries = [question]
+        if HierarchicalEvidence.enabled():
+            generic = HierarchicalEvidence.queries(question)
+            if generic:
+                return list(dict.fromkeys([question, *generic]))[:self.MAX_QUERIES]
         topic = EvidenceQualityService.topic(question)
         if topic == "api":
             return [question, "HTTP route endpoint controller request response handler", "API router registration application startup middleware", "API authentication authorization request validation"]

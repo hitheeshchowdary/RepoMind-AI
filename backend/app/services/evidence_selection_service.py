@@ -2,6 +2,7 @@ from app.services.evidence_quality_service import EvidenceQualityService
 import re
 from app.services.local_reranker import LocalReranker
 from app.services.adaptive_evidence import AdaptiveEvidence
+from app.services.hierarchical_evidence import HierarchicalEvidence
 
 from pathlib import PurePosixPath
 
@@ -211,6 +212,9 @@ class EvidenceSelectionService:
             )
 
             score += EvidenceQualityService.implementation_score(topic, chunk)
+            if HierarchicalEvidence.enabled() and not filenames and not symbols:
+                score += .20 * float(chunk.get("file_discovery_score", 0))
+                score += .25 * float(chunk.get("file_chunk_score", 0))
 
             # Exact filename and definition priority.
 

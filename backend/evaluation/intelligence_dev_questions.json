@@ -1,0 +1,609 @@
+{
+  "benchmark": "repomind-v2-development-v1",
+  "source_commit": "5b4d3860f29c7c459c3593d3fcdbf69213b6bc34",
+  "archive_sha256": "b33903ed6335564831f10b39451fb1b9101408c735f3a91103d2cf7ebb577904",
+  "expected_index_files": [
+    "backend/app/agents/answer_agent.py",
+    "backend/app/agents/code_agent.py",
+    "backend/app/agents/evidence_ranker.py",
+    "backend/app/agents/graph.py",
+    "backend/app/agents/query_planner.py",
+    "backend/app/agents/rag_node.py",
+    "backend/app/agents/router.py",
+    "backend/app/agents/state.py",
+    "backend/app/agents/verifier_agent.py",
+    "backend/app/api/auth_api.py",
+    "backend/app/api/chat_api.py",
+    "backend/app/api/issues_api.py",
+    "backend/app/api/parser_api.py",
+    "backend/app/api/project_api.py",
+    "backend/app/api/upload_api.py",
+    "backend/app/embeddings/embedding_service.py",
+    "backend/app/llm/llm_service.py",
+    "backend/app/llm/prompt_builder.py",
+    "backend/app/main.py",
+    "backend/app/models/chat_request.py",
+    "backend/app/models/chunk.py",
+    "backend/app/models/code_issue.py",
+    "backend/app/parser/python_parser.py",
+    "backend/app/parser/repository_parser.py",
+    "backend/app/security/auth_dependencies.py",
+    "backend/app/security/production_guard.py",
+    "backend/app/security/repository_dependencies.py",
+    "backend/app/services/adaptive_evidence.py",
+    "backend/app/services/analytics_service.py",
+    "backend/app/services/architecture_role_service.py",
+    "backend/app/services/auth_service.py",
+    "backend/app/services/chat_service.py",
+    "backend/app/services/chunk_service.py",
+    "backend/app/services/citation_service.py",
+    "backend/app/services/code_analysis_service.py",
+    "backend/app/services/code_tokenizer.py",
+    "backend/app/services/evidence_quality_service.py",
+    "backend/app/services/evidence_selection_service.py",
+    "backend/app/services/exact_search_service.py",
+    "backend/app/services/file_reader_service.py",
+    "backend/app/services/file_security_service.py",
+    "backend/app/services/hybrid_search_service.py",
+    "backend/app/services/index_sync_service.py",
+    "backend/app/services/issue_storage_service.py",
+    "backend/app/services/lexical_search_service.py",
+    "backend/app/services/local_reranker.py",
+    "backend/app/services/project_service.py",
+    "backend/app/services/query_expansion_service.py",
+    "backend/app/services/question_service.py",
+    "backend/app/services/rank_fusion_service.py",
+    "backend/app/services/rate_limit_service.py",
+    "backend/app/services/repository_lifecycle_service.py",
+    "backend/app/services/repository_metadata_service.py",
+    "backend/app/services/repository_ownership_service.py",
+    "backend/app/services/repository_service.py",
+    "backend/app/services/retrieval_pipeline.py",
+    "backend/app/services/scan_coordinator_service.py",
+    "backend/app/services/symbol_context_service.py",
+    "backend/app/services/upload_service.py",
+    "backend/app/vectorstore/__init__.py",
+    "backend/app/vectorstore/chroma_service.py",
+    "backend/evaluation/evaluation_questions.json",
+    "backend/evaluation/evaluation_results.json",
+    "backend/evaluation/run_evaluation.py",
+    "backend/test.py",
+    "backend/test_ast.py",
+    "backend/test_embedding.py",
+    "backend/test_llm.py",
+    "backend/test_routing.py",
+    "backend/test_search.py",
+    "backend/tests/test_adaptive_evidence.py",
+    "backend/tests/test_auth_api.py",
+    "backend/tests/test_auth_service.py",
+    "backend/tests/test_chat_history.py",
+    "backend/tests/test_cloud_consent.py",
+    "backend/tests/test_code_analysis.py",
+    "backend/tests/test_failed_import_cleanup.py",
+    "backend/tests/test_file_security.py",
+    "backend/tests/test_github_security.py",
+    "backend/tests/test_issue_storage.py",
+    "backend/tests/test_local_reranker.py",
+    "backend/tests/test_owned_ingestion.py",
+    "backend/tests/test_production_guard.py",
+    "backend/tests/test_project_management.py",
+    "backend/tests/test_protected_repository_api.py",
+    "backend/tests/test_rate_limit_integration.py",
+    "backend/tests/test_rate_limit_service.py",
+    "backend/tests/test_repository_authorization.py",
+    "backend/tests/test_repository_lifecycle.py",
+    "backend/tests/test_repository_lifecycle_integration.py",
+    "backend/tests/test_repository_ownership.py",
+    "backend/tests/test_retrieval_quality_policy.py",
+    "backend/tests/test_scan_coordination.py",
+    "backend/tests/test_scanner_integration.py",
+    "backend/tests/test_secure_ingestion.py",
+    "backend/tests/test_zip_security.py",
+    "docker-compose.yml",
+    "frontend/README.md",
+    "frontend/eslint.config.js",
+    "frontend/index.html",
+    "frontend/package-lock.json",
+    "frontend/package.json",
+    "frontend/src/App.css",
+    "frontend/src/App.jsx",
+    "frontend/src/Product.css",
+    "frontend/src/components/AuthPage.css",
+    "frontend/src/components/AuthPage.jsx",
+    "frontend/src/components/CodeIssues.css",
+    "frontend/src/components/CodeIssues.jsx",
+    "frontend/src/components/LandingPage.jsx",
+    "frontend/src/components/MarkdownAnswer.jsx",
+    "frontend/src/components/ProductIcon.jsx",
+    "frontend/src/components/RepositoryWorkspace.jsx",
+    "frontend/src/index.css",
+    "frontend/src/main.jsx",
+    "frontend/src/services/apiClient.js",
+    "frontend/src/services/authService.js",
+    "frontend/src/services/chatService.js",
+    "frontend/src/services/issuesService.js",
+    "frontend/src/services/projectService.js",
+    "frontend/src/services/workspaceNavigation.js",
+    "frontend/vite.config.js"
+  ],
+  "label_policy": "Manually selected, non-exhaustive development labels from committed snapshot. Not an independent or held-out test set. Negative questions refer to absent implementations.",
+  "questions": [
+    {
+      "id": "D01",
+      "repo": "repomind-v2-5b4d386",
+      "category": "security",
+      "question": "How does user authentication work in this repository?",
+      "answerable": true,
+      "gold_files": [
+        "backend/app/api/auth_api.py",
+        "backend/app/services/auth_service.py",
+        "backend/app/security/auth_dependencies.py"
+      ],
+      "gold_spans": [
+        {
+          "file": "backend/app/api/auth_api.py",
+          "start": 74,
+          "end": 88
+        },
+        {
+          "file": "backend/app/services/auth_service.py",
+          "start": 105,
+          "end": 130
+        },
+        {
+          "file": "backend/app/services/auth_service.py",
+          "start": 132,
+          "end": 154
+        },
+        {
+          "file": "backend/app/security/auth_dependencies.py",
+          "start": 34,
+          "end": 38
+        }
+      ],
+      "key_facts": [
+        "Login verifies a stored Argon2id password hash and checks account activity.",
+        "A new session token is issued, hashed for database storage and used in a cookie.",
+        "The cookie is HttpOnly, SameSite Strict and Secure outside local development.",
+        "Protected routes resolve the current user from the session."
+      ]
+    },
+    {
+      "id": "D02",
+      "repo": "repomind-v2-5b4d386",
+      "category": "cross_component",
+      "question": "How does the frontend communicate with the backend?",
+      "answerable": true,
+      "gold_files": [
+        "frontend/src/services/apiClient.js",
+        "frontend/src/services/chatService.js",
+        "backend/app/api/chat_api.py"
+      ],
+      "gold_spans": [
+        {
+          "file": "frontend/src/services/apiClient.js",
+          "start": 158,
+          "end": 163
+        },
+        {
+          "file": "frontend/src/services/chatService.js",
+          "start": 46,
+          "end": 57
+        },
+        {
+          "file": "backend/app/api/chat_api.py",
+          "start": 94,
+          "end": 116
+        },
+        {
+          "file": "backend/app/api/chat_api.py",
+          "start": 127,
+          "end": 151
+        }
+      ],
+      "key_facts": [
+        "Frontend sends HTTP requests through apiRequest/fetch using the configured base URL and includes cookies.",
+        "Chat requests include repository ID, question and top_k.",
+        "The API authenticates and authorizes the repository before invoking the graph and returning the response."
+      ]
+    },
+    {
+      "id": "D03",
+      "repo": "repomind-v2-5b4d386",
+      "category": "storage",
+      "question": "What databases and persistent storage mechanisms are used by the application?",
+      "answerable": true,
+      "gold_files": [
+        "backend/app/services/auth_service.py",
+        "backend/app/services/lexical_search_service.py",
+        "backend/app/vectorstore/chroma_service.py",
+        "backend/app/services/repository_metadata_service.py",
+        "docker-compose.yml"
+      ],
+      "gold_spans": [
+        {
+          "file": "backend/app/services/auth_service.py",
+          "start": 25,
+          "end": 47
+        },
+        {
+          "file": "backend/app/services/lexical_search_service.py",
+          "start": 18,
+          "end": 36
+        },
+        {
+          "file": "backend/app/vectorstore/chroma_service.py",
+          "start": 21,
+          "end": 32
+        },
+        {
+          "file": "backend/app/services/repository_metadata_service.py",
+          "start": 12,
+          "end": 26
+        },
+        {
+          "file": "docker-compose.yml",
+          "start": 32,
+          "end": 36
+        }
+      ],
+      "key_facts": [
+        "ChromaDB persists vector chunks.",
+        "SQLite stores user/session records and the lexical search index.",
+        "Repository metadata is persisted as JSON.",
+        "Docker volumes persist repository data, uploaded content, vector storage and model cache."
+      ]
+    },
+    {
+      "id": "D04",
+      "repo": "repomind-v2-5b4d386",
+      "category": "implementation",
+      "question": "How are uploaded ZIP archives checked before extraction?",
+      "answerable": true,
+      "gold_files": [
+        "backend/app/services/upload_service.py"
+      ],
+      "gold_spans": [
+        {
+          "file": "backend/app/services/upload_service.py",
+          "start": 79,
+          "end": 88
+        },
+        {
+          "file": "backend/app/services/upload_service.py",
+          "start": 142,
+          "end": 174
+        },
+        {
+          "file": "backend/app/services/upload_service.py",
+          "start": 192,
+          "end": 222
+        }
+      ],
+      "key_facts": [
+        "Enforces upload/archive entry and expanded-size limits.",
+        "Rejects unsafe paths, encrypted archives and non-regular filesystem entries.",
+        "Skips excluded paths and checks target containment and actual extraction byte counts."
+      ]
+    },
+    {
+      "id": "D05",
+      "repo": "repomind-v2-5b4d386",
+      "category": "architecture",
+      "question": "Explain the repository ingestion and indexing pipeline from source files to searchable chunks.",
+      "answerable": true,
+      "gold_files": [
+        "backend/app/services/repository_service.py",
+        "backend/app/parser/repository_parser.py",
+        "backend/app/services/chunk_service.py"
+      ],
+      "gold_spans": [
+        {
+          "file": "backend/app/services/repository_service.py",
+          "start": 53,
+          "end": 67
+        },
+        {
+          "file": "backend/app/parser/repository_parser.py",
+          "start": 157,
+          "end": 183
+        },
+        {
+          "file": "backend/app/parser/repository_parser.py",
+          "start": 246,
+          "end": 267
+        },
+        {
+          "file": "backend/app/services/chunk_service.py",
+          "start": 56,
+          "end": 98
+        },
+        {
+          "file": "backend/app/services/repository_service.py",
+          "start": 73,
+          "end": 94
+        }
+      ],
+      "key_facts": [
+        "Existing index and metadata are removed before rebuilding.",
+        "Parser filters supported and safe files and generates chunks with relative paths.",
+        "Chunker creates overlapping line windows with embeddings and source ranges.",
+        "The repository service stores collected chunks in ChromaDB."
+      ]
+    },
+    {
+      "id": "D06",
+      "repo": "repomind-v2-5b4d386",
+      "category": "implementation",
+      "question": "How are semantic and keyword search results combined?",
+      "answerable": true,
+      "gold_files": [
+        "backend/app/services/hybrid_search_service.py",
+        "backend/app/services/rank_fusion_service.py"
+      ],
+      "gold_spans": [
+        {
+          "file": "backend/app/services/hybrid_search_service.py",
+          "start": 170,
+          "end": 202
+        },
+        {
+          "file": "backend/app/services/hybrid_search_service.py",
+          "start": 204,
+          "end": 226
+        },
+        {
+          "file": "backend/app/services/rank_fusion_service.py",
+          "start": 11,
+          "end": 34
+        },
+        {
+          "file": "backend/app/services/rank_fusion_service.py",
+          "start": 105,
+          "end": 121
+        },
+        {
+          "file": "backend/app/services/rank_fusion_service.py",
+          "start": 150,
+          "end": 163
+        }
+      ],
+      "key_facts": [
+        "Dense, lexical and exact retrieval produce candidate lists.",
+        "Stale lexical and exact candidates are checked against the authoritative dense store.",
+        "Weighted reciprocal rank fusion combines rankings with exact matches weighted more heavily."
+      ]
+    },
+    {
+      "id": "D07",
+      "repo": "repomind-v2-5b4d386",
+      "category": "file",
+      "question": "Explain how chunk_service.py preserves source line references when it splits code.",
+      "answerable": true,
+      "gold_files": [
+        "backend/app/services/chunk_service.py"
+      ],
+      "gold_spans": [
+        {
+          "file": "backend/app/services/chunk_service.py",
+          "start": 42,
+          "end": 65
+        },
+        {
+          "file": "backend/app/services/chunk_service.py",
+          "start": 84,
+          "end": 105
+        }
+      ],
+      "key_facts": [
+        "Newlines are normalized.",
+        "Chunks preserve start_line and end_line using one-based start positions.",
+        "Window progression uses chunk_size minus overlap."
+      ]
+    },
+    {
+      "id": "D08",
+      "repo": "repomind-v2-5b4d386",
+      "category": "cross_component",
+      "question": "How does a user question travel from the frontend to the backend and generate a response?",
+      "answerable": true,
+      "gold_files": [
+        "frontend/src/services/chatService.js",
+        "backend/app/api/chat_api.py",
+        "backend/app/agents/router.py",
+        "backend/app/services/chat_service.py",
+        "backend/app/agents/answer_agent.py"
+      ],
+      "gold_spans": [
+        {
+          "file": "frontend/src/services/chatService.js",
+          "start": 46,
+          "end": 57
+        },
+        {
+          "file": "backend/app/api/chat_api.py",
+          "start": 127,
+          "end": 151
+        },
+        {
+          "file": "backend/app/agents/router.py",
+          "start": 18,
+          "end": 35
+        },
+        {
+          "file": "backend/app/services/chat_service.py",
+          "start": 307,
+          "end": 333
+        },
+        {
+          "file": "backend/app/agents/answer_agent.py",
+          "start": 140,
+          "end": 167
+        }
+      ],
+      "key_facts": [
+        "Frontend sends the question and repository ID.",
+        "Backend invokes the graph and persists the returned answer and sources.",
+        "Router chooses Fast RAG or Agentic RAG.",
+        "Both answer paths generate using selected evidence and validate citations."
+      ]
+    },
+    {
+      "id": "D09",
+      "repo": "repomind-v2-5b4d386",
+      "category": "implementation",
+      "question": "How is conversation history saved and restored for an individual repository?",
+      "answerable": true,
+      "gold_files": [
+        "backend/app/api/chat_api.py",
+        "backend/app/services/repository_ownership_service.py",
+        "frontend/src/services/chatService.js"
+      ],
+      "gold_spans": [
+        {
+          "file": "backend/app/api/chat_api.py",
+          "start": 137,
+          "end": 151
+        },
+        {
+          "file": "backend/app/services/repository_ownership_service.py",
+          "start": 430,
+          "end": 459
+        },
+        {
+          "file": "frontend/src/services/chatService.js",
+          "start": 60,
+          "end": 67
+        }
+      ],
+      "key_facts": [
+        "The API saves the completed response.",
+        "SQLite stores question and response JSON by repository ID with bounded turn retention and ownership checks.",
+        "Frontend loads history and reconstructs user/assistant messages."
+      ]
+    },
+    {
+      "id": "D10",
+      "repo": "repomind-v2-5b4d386",
+      "category": "implementation",
+      "question": "Which static analyzers are used to detect code issues, and how are the findings combined?",
+      "answerable": true,
+      "gold_files": [
+        "backend/app/services/code_analysis_service.py"
+      ],
+      "gold_spans": [
+        {
+          "file": "backend/app/services/code_analysis_service.py",
+          "start": 198,
+          "end": 235
+        }
+      ],
+      "key_facts": [
+        "Ruff and Bandit are invoked.",
+        "Results are combined and deduplicated by issue ID.",
+        "Findings are sorted by severity, path, line and rule."
+      ]
+    },
+    {
+      "id": "D11",
+      "repo": "repomind-v2-5b4d386",
+      "category": "security",
+      "question": "How does the application limit requests to the external language model?",
+      "answerable": true,
+      "gold_files": [
+        "backend/app/security/production_guard.py",
+        "backend/app/llm/llm_service.py"
+      ],
+      "gold_spans": [
+        {
+          "file": "backend/app/security/production_guard.py",
+          "start": 18,
+          "end": 23
+        },
+        {
+          "file": "backend/app/security/production_guard.py",
+          "start": 44,
+          "end": 66
+        },
+        {
+          "file": "backend/app/llm/llm_service.py",
+          "start": 194,
+          "end": 195
+        }
+      ],
+      "key_facts": [
+        "Positive RPM and RPD are required in production.",
+        "A SQLite budget records attempts within rolling minute and day windows.",
+        "Calls are rejected when either request count is exhausted."
+      ]
+    },
+    {
+      "id": "D12",
+      "repo": "repomind-v2-5b4d386",
+      "category": "security",
+      "question": "How is consent to cloud processing remembered and enforced?",
+      "answerable": true,
+      "gold_files": [
+        "frontend/src/services/apiClient.js",
+        "backend/app/security/production_guard.py"
+      ],
+      "gold_spans": [
+        {
+          "file": "frontend/src/services/apiClient.js",
+          "start": 22,
+          "end": 58
+        },
+        {
+          "file": "frontend/src/services/apiClient.js",
+          "start": 122,
+          "end": 152
+        },
+        {
+          "file": "backend/app/security/production_guard.py",
+          "start": 69,
+          "end": 75
+        },
+        {
+          "file": "backend/app/security/production_guard.py",
+          "start": 104,
+          "end": 111
+        }
+      ],
+      "key_facts": [
+        "Browser stores a versioned session acknowledgement and clears it on session invalidation.",
+        "Protected POST requests require a confirmation if consent is absent, then include the versioned header.",
+        "Production guard requires exactly one valid consent header."
+      ]
+    },
+    {
+      "id": "D13",
+      "repo": "repomind-v2-5b4d386",
+      "category": "unanswerable",
+      "question": "Which source file verifies Stripe webhook signatures before charging a customer?",
+      "answerable": false,
+      "gold_files": [],
+      "gold_spans": [],
+      "key_facts": []
+    },
+    {
+      "id": "D14",
+      "repo": "repomind-v2-5b4d386",
+      "category": "unanswerable",
+      "question": "How does the implementation exchange a Google OAuth authorization code for a user login access token?",
+      "answerable": false,
+      "gold_files": [],
+      "gold_spans": [],
+      "key_facts": []
+    },
+    {
+      "id": "D15",
+      "repo": "repomind-v2-5b4d386",
+      "category": "unanswerable",
+      "question": "How are Apache Kafka consumer offsets committed after processing repository events?",
+      "answerable": false,
+      "gold_files": [],
+      "gold_spans": [],
+      "key_facts": []
+    }
+  ]
+}

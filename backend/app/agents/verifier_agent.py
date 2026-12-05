@@ -1,3 +1,6 @@
+import os
+import re
+
 from app.services.evidence_quality_service import EvidenceQualityService
 from app.agents.state import AgentState
 from app.services.code_tokenizer import CodeTokenizer
@@ -31,7 +34,78 @@ class EvidenceVerifier:
 
         self.tokenizer = CodeTokenizer()
 
+    @classmethod
+    def normalized_terms(cls, text):
+        text = re.sub(r"(?<=\w)['’]s\b", "", text)
+        frame = cls.GENERIC_TERMS | {"s", "before", "after", "internally", "application", "mechanisms", "already"}
+        terms = set(CodeTokenizer.query_tokens(text)) - frame
+        def normalize(token):
+            if len(token) > 4 and token.endswith("ies"):
+                return token[:-3] + "y"
+            if len(token) > 4 and token.endswith("s") and not token.endswith(("ss", "us", "is")):
+                return token[:-1]
+            return token
+        return {normalize(t) for t in terms}
+
+    @staticmethod
+    def enabled():
+        return os.getenv("NORMALIZED_VERIFIER_ENABLED", "false").strip().lower() == "true"
+
     def verify(self, state: AgentState) -> AgentState:
+        if self.enabled():
+            return self.verify_normalized(state)
+        return self.verify_legacy(state)
+
+    def verify_normalized(self, state: AgentState) -> AgentState:
+        # Preserve the repository and explicit-file filtering of the original verifier.
+        question = state["question"]
+        targets = ExactSearchService.extract_targets(question)
+        if targets["filenames"]:
+            return self.verify_legacy(state)
+        qtype = state.get("question_type", "general")
+        terms = self.normalized_terms(question)
+        quoted = set(re.findall(r"`([A-Za-z_][A-Za-z0-9_]*)`", question))
+        required = {t.lower() for t in re.findall(r"\b(?:[A-Z]{2,}[A-Za-z0-9]*|[A-Z][a-z]+[A-Z][A-Za-z0-9]*)\b", question)}
+        required.update(t.lower() for t in quoted)
+        valid, matched, raw, paths = [], set(), set(), set()
+        topic = EvidenceQualityService.topic(question)
+        topic_supported = not topic
+        for chunk in state.get("retrieved_chunks", []):
+            if chunk.get("repository_name") != state["repository_name"]:
+                continue
+            content = chunk.get("content", "")
+            if not content.strip():
+                continue
+            path = EvidenceQualityService.path(chunk)
+            if EvidenceQualityService.artifact(chunk) or EvidenceQualityService.echo(question, chunk):
+                continue
+            if path.lower().endswith(".md") and any(m in content.lower() for m in self.PLANNED_MARKERS):
+                continue
+            if EvidenceQualityService.is_test(path) and not re.search(r"\btests?\b", question, re.I):
+                continue
+            combined = content + " " + path
+            overlap = terms & self.normalized_terms(combined)
+            if not overlap and not any(ExactSearchService.reference_matches(content, t) for t in quoted):
+                continue
+            valid.append(chunk)
+            matched.update(overlap)
+            raw.update(CodeTokenizer.query_tokens(combined))
+            paths.add(path)
+            if topic and EvidenceQualityService.implementation_score(topic, chunk) >= 0.38:
+                topic_supported = True
+        coverage = len(matched) / len(terms) if terms else 0.0
+        # Explicit technical names must actually occur; file count cannot substitute.
+        enough = bool(valid and terms and coverage >= 0.60 and required <= raw and topic_supported)
+        if qtype in {"architecture", "repository_overview"}:
+            enough = enough and len(paths) >= 2
+        status = "sufficient" if enough else "insufficient"
+        summary = (f"Evidence chunks: {len(valid)}; Unique files: {len(paths)}; "
+                   f"Question term coverage: {coverage:.2f}; Unmatched terms: {sorted(terms-matched)}; "
+                   f"Missing explicit targets: {sorted(required-raw)}.")
+        print(f"[EvidenceVerifier] Status: {status}; {summary}")
+        return {**state, "retrieved_chunks": valid, "verification_status": status, "evidence_summary": summary}
+
+    def verify_legacy(self, state: AgentState) -> AgentState:
 
         question = state["question"]
 

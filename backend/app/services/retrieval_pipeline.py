@@ -1,5 +1,7 @@
 
 import time
+import os
+from app.services.hierarchical_evidence import HierarchicalEvidence
 from app.services.local_reranker import LocalReranker
 from app.services.adaptive_evidence import AdaptiveEvidence
 from app.services.exact_search_service import ExactSearchService
@@ -26,6 +28,10 @@ from app.services.evidence_selection_service import (
 
 
 class RetrievalPipeline:
+
+    @staticmethod
+    def shared_recovery_enabled():
+        return os.getenv("SHARED_RECOVERY_ENABLED", "false").strip().lower() == "true"
 
     def __init__(self):
 
@@ -107,7 +113,8 @@ class RetrievalPipeline:
             "repository_overview"
         }
 
-        if expand and not file_name and len(queries) > 1:
+        if expand and not file_name and (len(queries) > 1 or (
+                HierarchicalEvidence.enabled() and not any(ExactSearchService.extract_targets(question).values()))):
             planner_queries = [
                 query.strip()
                 for query in (additional_queries or [])
@@ -178,9 +185,22 @@ class RetrievalPipeline:
                         > previous["rrf_score"]
                     ):
 
-                        collected[chunk_id] = chunk
+                        collected[chunk_id] = {**previous, **chunk}
 
         collect(queries)
+
+        if HierarchicalEvidence.enabled() and expand and not file_name and not any(targets.values()):
+            discovered = HierarchicalEvidence.discover(
+                question, self.synchronizer.get_dense_chunks(repository_name), repository_name
+            )
+            # Do not invent RRF ranks for chunks discovered by the file layer.
+            # Keep original hybrid scores, or zero for independently discovered chunks.
+            for chunk in discovered:
+                cid = chunk["chunk_id"]
+                prior = collected.get(cid, {**chunk, "rrf_score": 0.0})
+                collected[cid] = {**prior,
+                                  "file_discovery_score": chunk["file_discovery_score"],
+                                  "file_chunk_score": chunk["file_chunk_score"]}
 
         # Select final evidence.
 
@@ -191,17 +211,44 @@ class RetrievalPipeline:
             top_k=top_k
         )
 
-        if adaptive:
-            followups = AdaptiveEvidence.dependency_queries(question, selected, queries)
+        shared = self.shared_recovery_enabled() and expand and not file_name
+        if adaptive or shared:
+            followups = AdaptiveEvidence.dependency_queries(question, selected, queries) if adaptive else []
+            initial = None
+            if shared:
+                # Local import avoids a module initialization cycle. Use the same verifier
+                # as the final Fast/Agentic gate, without generating an answer.
+                from app.agents.verifier_agent import EvidenceVerifier
+                verifier = EvidenceVerifier()
+                state = {"repository_name": repository_name, "question": question,
+                         "question_type": question_type or "general", "retrieved_chunks": selected}
+                initial = verifier.verify(state)
+                if initial["verification_status"] == "insufficient" and not any(targets.values()):
+                    present = set()
+                    for chunk in initial["retrieved_chunks"]:
+                        present.update(verifier.normalized_terms(chunk.get("content", "") + " " +
+                                                                 str(chunk.get("relative_path") or chunk.get("file_path", ""))))
+                    missing = sorted(verifier.normalized_terms(question) - present)
+                    if missing:
+                        recovery = " ".join(missing[:5]) + " " + question
+                        if recovery.casefold() not in {q.casefold() for q in queries}:
+                            followups = [recovery, *followups][:2]
+
             if followups:
                 before = len(collected)
                 collect(followups)
                 queries.extend(followups)
                 if len(collected) > before:
-                    selected = self.selector.select(
+                    recovered = self.selector.select(
                         question=question, candidates=list(collected.values()),
                         expanded_queries=queries, top_k=top_k
                     )
+                    if shared and initial["verification_status"] == "sufficient":
+                        checked = verifier.verify({**state, "retrieved_chunks": recovered})
+                        if checked["verification_status"] == "sufficient":
+                            selected = recovered
+                    else:
+                        selected = recovered
                 print(f"[AdaptiveEvidence] Recovery queries: {len(followups)} | New candidates: {len(collected)-before}")
 
         if broad_question:

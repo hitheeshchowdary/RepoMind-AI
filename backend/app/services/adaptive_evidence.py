@@ -12,6 +12,10 @@ class AdaptiveEvidence:
         return os.getenv("ADAPTIVE_RETRIEVAL_ENABLED", "false").strip().lower() == "true"
 
     @staticmethod
+    def relevance_first_enabled():
+        return os.getenv("RELEVANCE_FIRST_ENABLED", "false").strip().lower() == "true"
+
+    @staticmethod
     def path(chunk):
         return EvidenceQualityService.path(chunk)
 
@@ -32,12 +36,16 @@ class AdaptiveEvidence:
             return []
         # Use rank normalization: raw heuristic scores and reranker scores differ.
         # Restore noise penalties after learned reranking.
+        relevance_first = cls.relevance_first_enabled()
         relevance = {}
         tokens = {}
         for i, row in enumerate(rows):
             key = row["chunk_id"]
             path = cls.path(row)
             score = 1 - i / max(1, len(rows)-1)
+            if relevance_first and "pre_rerank_score" in row:
+                # Fused reranker scores already share a bounded scale.
+                score = float(row["selection_score"])
             if EvidenceQualityService.is_test(path) and not wants_tests:
                 score -= .25
             if EvidenceQualityService.echo(question, row):
@@ -61,6 +69,9 @@ class AdaptiveEvidence:
                 for other in selected:
                     b = tokens[other["chunk_id"]]
                     redundancy = max(redundancy, len(a & b) / max(1, len(a | b)))
+                if relevance_first:
+                    # Penalize repeated content, not distinct implementation spans.
+                    return .85 * relevance[key] - .15 * redundancy
                 return .8 * relevance[key] - .2 * redundancy - .12 * counts[cls.path(row)]
             best = max(remaining, key=utility)
             selected.append(best)
