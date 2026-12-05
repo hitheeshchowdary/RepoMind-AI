@@ -1,4 +1,5 @@
 from app.agents.state import AgentState
+from app.services.grounded_evidence import GroundedEvidence
 
 
 class EvidenceRanker:
@@ -61,7 +62,7 @@ class EvidenceRanker:
                     "architecture",
                     "repository_overview"
                 } else 10
-            )]
+            ) + GroundedEvidence.extra_budget(question_type)]
 
             print(
                 "[EvidenceRanker] Preserved hybrid ranking: "

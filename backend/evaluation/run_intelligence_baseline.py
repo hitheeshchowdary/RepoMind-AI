@@ -241,6 +241,8 @@ def run(args):
     from app.services.hierarchical_evidence import HierarchicalEvidence
     flags['hierarchical_retrieval_enabled'] = HierarchicalEvidence.enabled()
     flags['shared_recovery_enabled'] = RetrievalPipeline.shared_recovery_enabled()
+    from app.services.grounded_evidence import GroundedEvidence
+    flags['grounded_evidence_enabled'] = GroundedEvidence.enabled()
     print('Snapshot:', snapshot, '\nFlags:', flags, '\nRepo:', rid)
     # Synchronize before timing to avoid measuring a first-time lexical rebuild only in one config.
     chat_service.retrieval_pipeline.synchronizer.synchronize(rid)

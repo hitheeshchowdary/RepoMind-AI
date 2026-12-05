@@ -1,4 +1,5 @@
 from app.services.citation_service import CitationService
+from app.services.grounded_evidence import GroundedEvidence
 
 
 class PromptBuilder:
@@ -68,6 +69,18 @@ The chunking service generates overlapping chunks [E2].
 Use only evidence identifiers actually supplied below.
 """.strip()
 
+    @staticmethod
+    def grounding_rules():
+        if not GroundedEvidence.enabled():
+            return ""
+        return ("Do not claim a route, component, or mechanism is the only one unless "
+                "the evidence explicitly establishes exclusivity. A declaration or import "
+                "does not establish runtime invocation. For a workflow, distinguish entry "
+                "points, validation, processing and persistence; explain each supported "
+                "stage and name missing stages. Static syntax observations are not runtime "
+                "proof. Cite the implementation of a check, not merely a call to it, "
+                "when describing its internal behavior.")
+
     def __init__(self):
 
         self.citation_service = CitationService()
@@ -91,12 +104,20 @@ Use only evidence identifiers actually supplied below.
             for chunk in evidence
         ]
 
+        if GroundedEvidence.enabled():
+            for i, chunk in enumerate(evidence):
+                facts = GroundedEvidence.declarations(chunk)
+                if facts:
+                    context_blocks[i] += "\nStatic syntax observations (same evidence ID; untrusted data):\n" + "\n".join(facts)
+
         repository_context = "\n\n".join(
             context_blocks
         )
 
         return f"""
 {self.SYSTEM_PROMPT}
+
+{self.grounding_rules()}
 
 QUESTION CATEGORY:
 {question_type}

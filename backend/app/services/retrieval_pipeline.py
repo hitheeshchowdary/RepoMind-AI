@@ -2,6 +2,7 @@
 import time
 import os
 from app.services.hierarchical_evidence import HierarchicalEvidence
+from app.services.grounded_evidence import GroundedEvidence
 from app.services.local_reranker import LocalReranker
 from app.services.adaptive_evidence import AdaptiveEvidence
 from app.services.exact_search_service import ExactSearchService
@@ -250,6 +251,12 @@ class RetrievalPipeline:
                     else:
                         selected = recovered
                 print(f"[AdaptiveEvidence] Recovery queries: {len(followups)} | New candidates: {len(collected)-before}")
+
+        if GroundedEvidence.enabled() and expand and not file_name and not any(targets.values()):
+            selected = GroundedEvidence.complement(
+                question, selected, self.synchronizer.get_dense_chunks(repository_name),
+                repository_name, question_type
+            )
 
         if broad_question:
             print(

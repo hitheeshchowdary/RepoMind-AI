@@ -173,6 +173,9 @@ class CitationService:
             for token in citation_like
         )
 
+        # Detect incomplete numeric citation markers as well as closed malformed markers.
+        malformed = malformed or bool(re.search(r"\[E[0-9]+(?=\s|$)(?![^\n\]]*\])", answer))
+
         if (
             not answer
             or not cited_ids

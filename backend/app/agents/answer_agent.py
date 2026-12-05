@@ -1,4 +1,5 @@
 from app.agents.state import AgentState
+from app.services.grounded_evidence import GroundedEvidence
 from app.llm.prompt_builder import PromptBuilder
 from app.llm.llm_service import LLMService
 from app.services.citation_service import CitationService
@@ -30,9 +31,9 @@ class AnswerGeneratorAgent:
         # Keep the verifier's full evidence, but send only the
         # strongest evidence to the final LLM.
         if question_type in {"architecture", "repository_overview"}:
-            llm_chunks = retrieved_chunks[:16]
+            llm_chunks = retrieved_chunks[:16 + GroundedEvidence.extra_budget(question_type)]
         else:
-            llm_chunks = retrieved_chunks[:8]
+            llm_chunks = retrieved_chunks[:8 + GroundedEvidence.extra_budget(question_type)]
 
         repository_summary = state.get(
             "repository_summary",
